@@ -1,9 +1,13 @@
 package org.telegram.messenger;
 
+import android.text.TextUtils;
+
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.web.WebInstantView;
+
+import com.radolyn.ayugram.utils.AyuFileLocation;
 
 public class ImageLocation {
 
@@ -73,6 +77,9 @@ public class ImageLocation {
         if (document == null) {
             return null;
         }
+        if (!TextUtils.isEmpty(document.localPath) && (document.id == 0 || document.dc_id == 0 || document.id == Integer.MIN_VALUE || document.dc_id == Integer.MIN_VALUE)) {
+            return ImageLocation.getForPath(document.localPath);
+        }
         ImageLocation imageLocation = new ImageLocation();
         imageLocation.document = document;
         imageLocation.key = document.key;
@@ -132,6 +139,9 @@ public class ImageLocation {
         } else if (photoSize == null || photo == null) {
             return null;
         }
+        if (photoSize.location instanceof AyuFileLocation ayuFileLocation) {
+            return ImageLocation.getForPath(ayuFileLocation.path);
+        }
         int dc_id;
         if (photo.dc_id != 0) {
             dc_id = photo.dc_id;
@@ -160,12 +170,23 @@ public class ImageLocation {
         return null;
     }
 
+    public static boolean isUserHasPhoto(TLRPC.User user) {
+        if (user == null || user.access_hash == 0 || user.photo == null || user.photo.photo_big == null) {
+            return false;
+        }
+
+        return true;
+    }
+
     public static ImageLocation getForUser(TLRPC.User user, int type) {
         return getForUser(UserConfig.selectedAccount, user, type);
     }
 
     public static ImageLocation getForUser(int currentAccount, TLRPC.User user, int type) {
-        if (user == null || user.photo == null) {
+        if (user == null) {
+            return null;
+        }
+        if (user.photo == null) {
             return null;
         }
         if (type == TYPE_VIDEO_BIG || type == TYPE_VIDEO_SMALL) {
@@ -341,6 +362,9 @@ public class ImageLocation {
             return imageLocation;
         } else if (photoSize == null || document == null) {
             return null;
+        }
+        if (photoSize.location instanceof AyuFileLocation ayuFileLocation) {
+            return ImageLocation.getForPath(ayuFileLocation.path);
         }
         return getForPhoto(photoSize.location, photoSize.size, null, document, null, TYPE_SMALL, document.dc_id, null, photoSize.type);
     }

@@ -1,5 +1,7 @@
 package org.telegram.ui.Components;
 
+import static org.telegram.messenger.AndroidUtilities.dp;
+
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.AnimatorSet;
@@ -10,7 +12,6 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
-import android.os.Build;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -36,37 +37,15 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
-import org.telegram.ui.DialogsActivity;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.Set;
+
+import tw.nekomimi.nekogram.folder.FolderIconHelper;
+import tw.nekomimi.nekogram.helpers.HuanghunPrivacyFolderHelper;
 
 public class FiltersListBottomSheet extends BottomSheet implements NotificationCenter.NotificationCenterDelegate {
-
-    private int lastEmojiColor;
-
-    @Override
-    public void onThemeColorsChanged() {
-        super.onThemeColorsChanged();
-        try {
-            if (listView == null) {
-                return;
-            }
-            final int emojiColor = Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider);
-            if (emojiColor == lastEmojiColor) {
-                return;
-            }
-            lastEmojiColor = emojiColor;
-            for (int i = 0; i < listView.getChildCount(); ++i) {
-                final View child = listView.getChildAt(i);
-                if (child instanceof BottomSheet.BottomSheetCell && ((BottomSheet.BottomSheetCell) child).getTextView() != null) {
-                    ((BottomSheet.BottomSheetCell) child).getTextView().setEmojiColor(emojiColor);
-                }
-            }
-        } catch (Exception e) {
-            org.telegram.messenger.FileLog.e(e);
-        }
-    }
 
     private RecyclerListView listView;
     private ListAdapter adapter;
@@ -78,17 +57,25 @@ public class FiltersListBottomSheet extends BottomSheet implements NotificationC
     private boolean ignoreLayout;
 
     private FiltersListBottomSheetDelegate delegate;
+    private PrivacyFolderDelegate privacyFolderDelegate;
 
     private ArrayList<MessagesController.DialogFilter> dialogFilters;
+    private boolean showPrivacyFolder;
+    private Set<Long> privacyDialogIds = new LinkedHashSet<>();
 
     public interface FiltersListBottomSheetDelegate {
         void didSelectFilter(MessagesController.DialogFilter filter, boolean checked);
     }
 
-    private final ArrayList<Long> selectedDialogs;
-    private final DialogsActivity fragment;
+    /** 仅保存在本机的隐私文件夹，不会写入 Telegram 云端文件夹。 */
+    public interface PrivacyFolderDelegate {
+        void didSelectPrivacyFolder(boolean checked);
+    }
 
-    public FiltersListBottomSheet(DialogsActivity baseFragment, ArrayList<Long> selectedDialogs) {
+    private final ArrayList<Long> selectedDialogs;
+    private final BaseFragment fragment;
+
+    public FiltersListBottomSheet(BaseFragment baseFragment, ArrayList<Long> selectedDialogs) {
         super(baseFragment.getParentActivity(), false);
         fixNavigationBar();
         this.selectedDialogs = selectedDialogs;
@@ -102,6 +89,10 @@ public class FiltersListBottomSheet extends BottomSheet implements NotificationC
             }
         }
         Context context = baseFragment.getParentActivity();
+        showPrivacyFolder = HuanghunPrivacyFolderHelper.isCreated(context, baseFragment.getCurrentAccount());
+        if (showPrivacyFolder) {
+            privacyDialogIds.addAll(HuanghunPrivacyFolderHelper.getProtectedDialogs(context, baseFragment.getCurrentAccount()));
+        }
 
         containerView = new FrameLayout(context) {
 
@@ -128,7 +119,7 @@ public class FiltersListBottomSheet extends BottomSheet implements NotificationC
                 ignoreLayout = true;
                 setPadding(backgroundPaddingLeft, AndroidUtilities.statusBarHeight, backgroundPaddingLeft, 0);
                 ignoreLayout = false;
-                int contentSize = AndroidUtilities.dp(48) + AndroidUtilities.dp(48) * adapter.getItemCount() + backgroundPaddingTop + AndroidUtilities.statusBarHeight;
+                int contentSize = dp(48) + dp(48) * adapter.getItemCount() + backgroundPaddingTop + AndroidUtilities.statusBarHeight;
                 int padding = contentSize < (height / 5 * 3.2) ? 0 : (height / 5 * 2);
                 if (padding != 0 && contentSize < height) {
                     padding -= (height - contentSize);
@@ -138,7 +129,7 @@ public class FiltersListBottomSheet extends BottomSheet implements NotificationC
                 }
                 if (listView.getPaddingTop() != padding) {
                     ignoreLayout = true;
-                    listView.setPadding(AndroidUtilities.dp(10), padding, AndroidUtilities.dp(10), 0);
+                    listView.setPadding(dp(10), padding, dp(10), 0);
                     ignoreLayout = false;
                 }
                 fullHeight = contentSize >= height;
@@ -161,8 +152,8 @@ public class FiltersListBottomSheet extends BottomSheet implements NotificationC
 
             @Override
             protected void onDraw(Canvas canvas) {
-                int top = scrollOffsetY - backgroundPaddingTop - AndroidUtilities.dp(8);
-                int height = getMeasuredHeight() + AndroidUtilities.dp(36) + backgroundPaddingTop;
+                int top = scrollOffsetY - backgroundPaddingTop - dp(8);
+                int height = getMeasuredHeight() + dp(36) + backgroundPaddingTop;
                 int statusBarHeight = 0;
                 float radProgress = 1.0f;
                 top += AndroidUtilities.statusBarHeight;
@@ -180,13 +171,20 @@ public class FiltersListBottomSheet extends BottomSheet implements NotificationC
                     }
                 }
 
+                // On some devices(Pixel 9 ~) the status bar inset can be larger than the extra space we add for the
+                // shadow drawable. In that case the drawable ends before the bottom of the sheet and the
+                // last rows appear as if their background is "cut".
+                if (height < getMeasuredHeight()) {
+                    height = getMeasuredHeight();
+                }
+
                 shadowDrawable.setBounds(0, top, getMeasuredWidth(), getMeasuredHeight());
                 shadowDrawable.draw(canvas);
 
                 if (radProgress != 1.0f) {
                     Theme.dialogs_onlineCirclePaint.setColor(Theme.getColor(Theme.key_dialogBackground));
-                    rect.set(backgroundPaddingLeft, backgroundPaddingTop + top, getMeasuredWidth() - backgroundPaddingLeft, backgroundPaddingTop + top + AndroidUtilities.dp(24));
-                    canvas.drawRoundRect(rect, AndroidUtilities.dp(12) * radProgress, AndroidUtilities.dp(12) * radProgress, Theme.dialogs_onlineCirclePaint);
+                    rect.set(backgroundPaddingLeft, backgroundPaddingTop + top, getMeasuredWidth() - backgroundPaddingLeft, backgroundPaddingTop + top + dp(24));
+                    canvas.drawRoundRect(rect, dp(12) * radProgress, dp(12) * radProgress, Theme.dialogs_onlineCirclePaint);
                 }
 
                 if (statusBarHeight > 0) {
@@ -211,9 +209,9 @@ public class FiltersListBottomSheet extends BottomSheet implements NotificationC
         containerView.setPadding(backgroundPaddingLeft, 0, backgroundPaddingLeft, 0);
 
         FrameLayout.LayoutParams frameLayoutParams = new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, AndroidUtilities.getShadowHeight(), Gravity.TOP | Gravity.LEFT);
-        frameLayoutParams.topMargin = AndroidUtilities.dp(48);
+        frameLayoutParams.topMargin = dp(48);
         shadow = new View(context);
-        ThemeBind.backgroundColor(shadow, Theme.key_dialogShadowLine);
+        shadow.setBackgroundColor(Theme.getColor(Theme.key_dialogShadowLine));
         shadow.setAlpha(0.0f);
         shadow.setVisibility(View.INVISIBLE);
         shadow.setTag(1);
@@ -232,9 +230,9 @@ public class FiltersListBottomSheet extends BottomSheet implements NotificationC
         listView.setLayoutManager(new LinearLayoutManager(getContext(), LinearLayoutManager.VERTICAL, false));
         listView.setAdapter(adapter = new ListAdapter(context));
         listView.setVerticalScrollBarEnabled(false);
-        listView.setPadding(AndroidUtilities.dp(10), 0, AndroidUtilities.dp(10), 0);
+        listView.setPadding(dp(10), 0, dp(10), 0);
         listView.setClipToPadding(false);
-        ThemeBind.listGlowColor(listView, Theme.key_dialogScrollGlow);
+        listView.setGlowColor(Theme.getColor(Theme.key_dialogScrollGlow));
         listView.setOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
@@ -242,7 +240,16 @@ public class FiltersListBottomSheet extends BottomSheet implements NotificationC
             }
         });
         listView.setOnItemClickListener((view, position) -> {
-            delegate.didSelectFilter(adapter.getItem(position), view instanceof BottomSheet.BottomSheetCell ? ((BottomSheet.BottomSheetCell) view).isChecked() : false);
+            boolean checked = view instanceof BottomSheet.BottomSheetCell && ((BottomSheet.BottomSheetCell) view).isChecked();
+            if (delegate != null) {
+                if (adapter.isPrivacyFolder(position)) {
+                    if (privacyFolderDelegate != null) {
+                        privacyFolderDelegate.didSelectPrivacyFolder(checked);
+                    }
+                } else {
+                    delegate.didSelectFilter(adapter.getItem(position), checked);
+                }
+            }
             dismiss();
         });
         containerView.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.LEFT, 0, 48, 0, 0));
@@ -250,18 +257,18 @@ public class FiltersListBottomSheet extends BottomSheet implements NotificationC
         titleTextView = new TextView(context);
         titleTextView.setLines(1);
         titleTextView.setSingleLine(true);
-        ThemeBind.textColor(titleTextView, Theme.key_dialogTextBlack);
+        titleTextView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
         titleTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
-        ThemeBind.linkTextColor(titleTextView, Theme.key_dialogTextLink);
-        ThemeBind.highlightColor(titleTextView, Theme.key_dialogLinkSelection);
+        titleTextView.setLinkTextColor(Theme.getColor(Theme.key_dialogTextLink));
+        titleTextView.setHighlightColor(Theme.getColor(Theme.key_dialogLinkSelection));
         titleTextView.setEllipsize(TextUtils.TruncateAt.END);
-        titleTextView.setPadding(AndroidUtilities.dp(24), 0, AndroidUtilities.dp(24), 0);
+        titleTextView.setPadding(dp(24), 0, dp(24), 0);
         titleTextView.setGravity(Gravity.CENTER_VERTICAL);
         titleTextView.setText(LocaleController.getString(R.string.FilterChoose));
         titleTextView.setTypeface(AndroidUtilities.bold());
         containerView.addView(titleTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 50, Gravity.LEFT | Gravity.TOP, 0, 0, 40, 0));
 
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.emojiLoaded);
     }
 
     @Override
@@ -352,6 +359,16 @@ public class FiltersListBottomSheet extends BottomSheet implements NotificationC
         delegate = filtersListBottomSheetDelegate;
     }
 
+    public void setPrivacyFolderDelegate(PrivacyFolderDelegate delegate) {
+        privacyFolderDelegate = delegate;
+    }
+
+    public static ArrayList<MessagesController.DialogFilter> getCanAddDialogFilters(BaseFragment fragment, Long dialogId) {
+        var arrays = new ArrayList<Long>(1);
+        arrays.add(dialogId);
+        return getCanAddDialogFilters(fragment, arrays);
+    }
+
     public static ArrayList<MessagesController.DialogFilter> getCanAddDialogFilters(BaseFragment fragment, ArrayList<Long> selectedDialogs) {
         ArrayList<MessagesController.DialogFilter> result = new ArrayList<>();
         ArrayList<MessagesController.DialogFilter> filters = fragment.getMessagesController().dialogFilters;
@@ -399,16 +416,20 @@ public class FiltersListBottomSheet extends BottomSheet implements NotificationC
         }
 
         public MessagesController.DialogFilter getItem(int position) {
-            if (position < dialogFilters.size()) {
+            if (position >= 0 && position < dialogFilters.size()) {
                 return dialogFilters.get(position);
             }
             return null;
         }
 
+        public boolean isPrivacyFolder(int position) {
+            return showPrivacyFolder && position == dialogFilters.size();
+        }
+
         @Override
         public int getItemCount() {
-            int count = dialogFilters.size();
-            if (count < 10) {
+            int count = dialogFilters.size() + (showPrivacyFolder ? 1 : 0);
+            if (dialogFilters.size() < 10) {
                 count++;
             }
             return count;
@@ -436,29 +457,13 @@ public class FiltersListBottomSheet extends BottomSheet implements NotificationC
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
             BottomSheet.BottomSheetCell cell = (BottomSheet.BottomSheetCell) holder.itemView;
             if (position < dialogFilters.size()) {
-                ThemeBind.colorFilter(cell.getImageView(), Theme.key_dialogIcon, PorterDuff.Mode.MULTIPLY);
+                cell.getImageView().setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_dialogIcon), PorterDuff.Mode.MULTIPLY));
                 MessagesController.DialogFilter filter = dialogFilters.get(position);
-                ThemeBind.textColor(cell.getTextView(), Theme.key_dialogTextBlack);
-                int icon;
-                if ((filter.flags & MessagesController.DIALOG_FILTER_FLAG_ALL_CHATS) == (MessagesController.DIALOG_FILTER_FLAG_CONTACTS | MessagesController.DIALOG_FILTER_FLAG_NON_CONTACTS)) {
-                    icon = R.drawable.msg_openprofile;
-                } else if ((filter.flags & MessagesController.DIALOG_FILTER_FLAG_EXCLUDE_READ) != 0 && (filter.flags & MessagesController.DIALOG_FILTER_FLAG_ALL_CHATS) == MessagesController.DIALOG_FILTER_FLAG_ALL_CHATS) {
-                    icon = R.drawable.msg_markunread;
-                } else if ((filter.flags & MessagesController.DIALOG_FILTER_FLAG_ALL_CHATS) == MessagesController.DIALOG_FILTER_FLAG_CHANNELS) {
-                    icon = R.drawable.msg_channel;
-                } else if ((filter.flags & MessagesController.DIALOG_FILTER_FLAG_ALL_CHATS) == MessagesController.DIALOG_FILTER_FLAG_GROUPS) {
-                    icon = R.drawable.msg_groups;
-                } else if ((filter.flags & MessagesController.DIALOG_FILTER_FLAG_ALL_CHATS) == MessagesController.DIALOG_FILTER_FLAG_CONTACTS) {
-                    icon = R.drawable.msg_contacts;
-                } else if ((filter.flags & MessagesController.DIALOG_FILTER_FLAG_ALL_CHATS) == MessagesController.DIALOG_FILTER_FLAG_BOTS) {
-                    icon = R.drawable.msg_bots;
-                } else {
-                    icon = R.drawable.msg_folders;
-                }
+                cell.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
                 CharSequence title = filter.name;
                 title = Emoji.replaceEmoji(title, cell.getTextView().getPaint().getFontMetricsInt(), false);
                 title = MessageObject.replaceAnimatedEmoji(title, filter.entities, cell.getTextView().getPaint().getFontMetricsInt());
-                cell.setTextAndIcon(title, 0, new FolderDrawable(getContext(), icon, filter.color), false);
+                cell.setTextAndIcon(title, 0, new FolderDrawable(getContext(), FolderIconHelper.getTabIcon(filter.emoticon), filter.color), false);
                 cell.getTextView().setEmojiColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
                 boolean isChecked = true;
                 for (int i = 0; i < selectedDialogs.size(); ++i) {
@@ -468,14 +473,26 @@ public class FiltersListBottomSheet extends BottomSheet implements NotificationC
                     }
                 }
                 cell.setChecked(isChecked);
+            } else if (isPrivacyFolder(position)) {
+                cell.getImageView().setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4), PorterDuff.Mode.MULTIPLY));
+                cell.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+                cell.setTextAndIcon("隐私文件夹", 0, new FolderDrawable(getContext(), R.drawable.msg_folders, 5), false);
+                boolean isChecked = true;
+                for (int i = 0; i < selectedDialogs.size(); i++) {
+                    if (!privacyDialogIds.contains(selectedDialogs.get(i))) {
+                        isChecked = false;
+                        break;
+                    }
+                }
+                cell.setChecked(isChecked);
             } else {
                 cell.getImageView().setColorFilter(null);
                 Drawable drawable1 = context.getResources().getDrawable(R.drawable.poll_add_circle);
                 Drawable drawable2 = context.getResources().getDrawable(R.drawable.poll_add_plus);
-                ThemeBind.drawableColorFilter(cell.getImageView(), drawable1, Theme.key_switchTrackChecked, PorterDuff.Mode.MULTIPLY);
-                ThemeBind.drawableColorFilter(cell.getImageView(), drawable2, Theme.key_checkboxCheck, PorterDuff.Mode.MULTIPLY);
+                drawable1.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_switchTrackChecked), PorterDuff.Mode.MULTIPLY));
+                drawable2.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_checkboxCheck), PorterDuff.Mode.MULTIPLY));
                 CombinedDrawable combinedDrawable = new CombinedDrawable(drawable1, drawable2);
-                ThemeBind.textColor(cell.getTextView(), Theme.key_windowBackgroundWhiteBlueText4);
+                cell.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4));
                 cell.setTextAndIcon(LocaleController.getString(R.string.CreateNewFilter), combinedDrawable);
             }
         }

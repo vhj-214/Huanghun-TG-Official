@@ -30,6 +30,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.radolyn.ayugram.utils.AyuFileLocation;
+
 public class FileLoader extends BaseController {
 
     private static final int PRIORITY_STREAM = 4;
@@ -119,7 +121,7 @@ public class FileLoader extends BaseController {
         }
     }
 
-    public DispatchQueue2 getFileLoaderQueue() {
+    public DispatchQueue getFileLoaderQueue() {
         return fileLoaderQueue;
     }
 
@@ -203,7 +205,7 @@ public class FileLoader extends BaseController {
 
     public final static int PRELOAD_CACHE_TYPE = 11;
 
-    private volatile static DispatchQueue2 fileLoaderQueue = new DispatchQueue2("fileUploadQueue");
+    private volatile static DispatchQueue fileLoaderQueue = new DispatchQueue("fileUploadQueue");
     private final FilePathDatabase filePathDatabase;
 
     private final LinkedList<FileUploadOperation> uploadOperationQueue = new LinkedList<>();
@@ -877,6 +879,7 @@ public class FileLoader extends BaseController {
         int type = MEDIA_DIR_CACHE;
         long documentId = 0;
         int dcId = 0;
+        File mappedStoreFile = null;
 
         if (secureDocument != null) {
             operation = new FileLoadOperation(secureDocument);
@@ -937,6 +940,7 @@ public class FileLoader extends BaseController {
                     File file = new File(path);
                     if (file.exists()) {
                         customPath = true;
+                        mappedStoreFile = file;
                         storeFileName = file.getName();
                         storeDir = file.getParentFile();
                     }
@@ -981,6 +985,12 @@ public class FileLoader extends BaseController {
             }
         } else if (cacheType == ImageLoader.CACHE_TYPE_ENCRYPTED) {
             operation.setEncryptFile(true);
+        }
+        if (cacheType == 0 && shouldStoreDocumentFileName(document, parentObject)) {
+            storeFileName = getUniqueStoreFileName(storeDir, getDocumentFileName(document), mappedStoreFile);
+            if (documentId != 0 && !storeFileName.equals(fileName)) {
+                operation.pathSaveData = new FilePathDatabase.PathData(documentId, dcId, type);
+            }
         }
         operation.setPaths(currentAccount, fileName, loaderQueue, storeDir, tempDir, storeFileName);
         if (cacheType == 10) {
@@ -1095,6 +1105,35 @@ public class FileLoader extends BaseController {
         return false;
     }
 
+    private static boolean shouldStoreDocumentFileName(TLRPC.Document document, Object parentObject) {
+        if (document == null || TextUtils.isEmpty(getDocumentFileName(document)) || !(parentObject instanceof MessageObject)) {
+            return false;
+        }
+        MessageObject messageObject = (MessageObject) parentObject;
+        return !messageObject.isAnyKindOfSticker() && !messageObject.isRoundVideo() && !messageObject.isVoice()
+            && (messageObject.isDocument() || messageObject.isVideo() || messageObject.isMusic());
+    }
+
+    private static String getUniqueStoreFileName(File directory, String fileName, File currentFile) {
+        if (directory == null) {
+            return fileName;
+        }
+        File target = new File(directory, fileName);
+        if (target.equals(currentFile) || !target.exists()) {
+            return fileName;
+        }
+        int lastDotIndex = fileName.lastIndexOf('.');
+        int count = 1;
+        do {
+            String uniqueName = lastDotIndex > 0
+                ? fileName.substring(0, lastDotIndex) + " (" + count + ")" + fileName.substring(lastDotIndex)
+                : fileName + " (" + count + ")";
+            target = new File(directory, uniqueName);
+            count++;
+        } while (target.exists());
+        return target.getName();
+    }
+
     private boolean canSaveToPublicStorage(Object parentObject) {
         if (BuildVars.NO_SCOPED_STORAGE) {
             return false;
@@ -1104,12 +1143,12 @@ public class FileLoader extends BaseController {
         if (metadata != null) {
             int flag;
             long dialogId = metadata.dialogId;
-            if (getMessagesController().isPeerNoForwards(dialogId) || DialogObject.isEncryptedDialog(dialogId)) {
+            /*if (getMessagesController().isPeerNoForwards(dialogId) || DialogObject.isEncryptedDialog(dialogId)) {
                 return false;
-            }
+            }*/
             if (parentObject instanceof MessageObject) {
                 messageObject = (MessageObject) parentObject;
-                if (messageObject.isRoundVideo() || messageObject.isVoice() || messageObject.isAnyKindOfSticker() || messageObject.messageOwner.noforwards) {
+                if (messageObject.isRoundVideo() || messageObject.isVoice() || messageObject.isAnyKindOfSticker() || (messageObject.messageOwner.noforwards && !tw.nekomimi.nekogram.helpers.NoForwardsHelper.isBypassEnabled())) {
                     return false;
                 }
             } else {
@@ -1169,14 +1208,6 @@ public class FileLoader extends BaseController {
             loadOperationPathsUI.put(fileName, uiObject);
         }
         fileLoaderQueue.postRunnable(runnable);
-    }
-
-    // Holds the stream open for a player that is about to be created, so the first requests
-    // go out while the viewer is built; the player's own stream joins the same operation.
-    private static final FileLoadOperationStream pendingPlayerStream = () -> {};
-
-    public void startVideoStream(TLRPC.Document document, Object parentObject) {
-        fileLoaderQueue.postRunnable(() -> loadFileInternal(document, null, null, null, null, parentObject, null, 0, FileStreamLoadOperation.getStreamPrioriy(document), pendingPlayerStream, 0, false, 0));
     }
 
     protected FileLoadOperation loadStreamFile(final FileLoadOperationStream stream, final TLRPC.Document document, final ImageLocation location, final Object parentObject, final long offset, final boolean priority, int loadingPriority) {
@@ -1286,9 +1317,9 @@ public class FileLoader extends BaseController {
             return new File("");
         }
         if (message instanceof TLRPC.TL_messageService) {
-            if (message.action.photo != null) {
+            if (message.action != null && message.action.photo != null) {
                 ArrayList<TLRPC.PhotoSize> sizes = message.action.photo.sizes;
-                if (sizes.size() > 0) {
+                if (sizes != null && !sizes.isEmpty()) {
                     TLRPC.PhotoSize sizeFull = getClosestPhotoSizeWithSize(sizes, AndroidUtilities.getPhotoSize());
                     if (sizeFull != null) {
                         return getPathToAttach(sizeFull, null, forceCache, useFileDatabaseQueue);
@@ -1299,22 +1330,26 @@ public class FileLoader extends BaseController {
             if (MessageObject.getMedia(message) instanceof TLRPC.TL_messageMediaDocument) {
                 return getPathToAttach(MessageObject.getMedia(message).document, null, forceCache || MessageObject.getMedia(message).ttl_seconds != 0, useFileDatabaseQueue);
             } else if (MessageObject.getMedia(message) instanceof TLRPC.TL_messageMediaPhoto) {
-                ArrayList<TLRPC.PhotoSize> sizes = MessageObject.getMedia(message).photo.sizes;
-                if (sizes.size() > 0) {
-                    TLRPC.PhotoSize sizeFull = getClosestPhotoSizeWithSize(sizes, AndroidUtilities.getPhotoSize(true), false, null, true);
-                    if (sizeFull != null) {
-                        return getPathToAttach(sizeFull, null, forceCache || MessageObject.getMedia(message).ttl_seconds != 0, useFileDatabaseQueue);
+                if (MessageObject.getMedia(message).photo != null) {
+                    ArrayList<TLRPC.PhotoSize> sizes = MessageObject.getMedia(message).photo.sizes;
+                    if (sizes != null && !sizes.isEmpty()) {
+                        TLRPC.PhotoSize sizeFull = getClosestPhotoSizeWithSize(sizes, AndroidUtilities.getPhotoSize(true), false, null, true);
+                        if (sizeFull != null) {
+                            return getPathToAttach(sizeFull, null, forceCache || MessageObject.getMedia(message).ttl_seconds != 0, useFileDatabaseQueue);
+                        }
                     }
                 }
             } else if (MessageObject.getMedia(message) instanceof TLRPC.TL_messageMediaWebPage) {
-                if (MessageObject.getMedia(message).webpage.document != null) {
-                    return getPathToAttach(MessageObject.getMedia(message).webpage.document, null, forceCache, useFileDatabaseQueue);
-                } else if (MessageObject.getMedia(message).webpage.photo != null) {
-                    ArrayList<TLRPC.PhotoSize> sizes = MessageObject.getMedia(message).webpage.photo.sizes;
-                    if (sizes.size() > 0) {
-                        TLRPC.PhotoSize sizeFull = getClosestPhotoSizeWithSize(sizes, AndroidUtilities.getPhotoSize());
-                        if (sizeFull != null) {
-                            return getPathToAttach(sizeFull, null, forceCache, useFileDatabaseQueue);
+                if (MessageObject.getMedia(message).webpage != null) {
+                    if (MessageObject.getMedia(message).webpage.document != null) {
+                        return getPathToAttach(MessageObject.getMedia(message).webpage.document, null, forceCache, useFileDatabaseQueue);
+                    } else if (MessageObject.getMedia(message).webpage.photo != null) {
+                        ArrayList<TLRPC.PhotoSize> sizes = MessageObject.getMedia(message).webpage.photo.sizes;
+                        if (sizes != null && !sizes.isEmpty()) {
+                            TLRPC.PhotoSize sizeFull = getClosestPhotoSizeWithSize(sizes, AndroidUtilities.getPhotoSize());
+                            if (sizeFull != null) {
+                                return getPathToAttach(sizeFull, null, forceCache, useFileDatabaseQueue);
+                            }
                         }
                     }
                 }
@@ -1427,6 +1462,21 @@ public class FileLoader extends BaseController {
                 dir = getDirectory(MEDIA_DIR_CACHE);
             }
         }
+
+        // --- AyuGram hook
+        if (attach instanceof TLRPC.PhotoSize photoSize) {
+            if (photoSize.location instanceof AyuFileLocation) {
+                return new File(((AyuFileLocation) photoSize.location).path);
+            }
+        } else if (attach instanceof TLRPC.TL_videoSize videoSize) {
+            if (videoSize.location instanceof AyuFileLocation) {
+                return new File(((AyuFileLocation) videoSize.location).path);
+            }
+        } else if (attach instanceof AyuFileLocation ayuFileLocation) {
+            return new File(ayuFileLocation.path);
+        }
+        // --- AyuGram hook
+
         if (dir == null) {
             return new File("");
         }
@@ -1511,6 +1561,9 @@ public class FileLoader extends BaseController {
         if (sizes == null || sizes.isEmpty()) {
             return null;
         }
+        if (side > 160) {
+            side = 1080;
+        }
         int lastSide = 0;
         TLRPC.VideoSize closestObject = null;
         for (int a = 0; a < sizes.size(); a++) {
@@ -1575,21 +1628,23 @@ public class FileLoader extends BaseController {
         if (document == null) {
             return null;
         }
-        if (document.file_name_fixed != null) {
-            return document.file_name_fixed;
-        }
         String fileName = null;
-        if (document != null) {
-            if (document.file_name != null) {
-                fileName = document.file_name;
-            } else {
-                for (int a = 0; a < document.attributes.size(); a++) {
-                    TLRPC.DocumentAttribute documentAttribute = document.attributes.get(a);
-                    if (documentAttribute instanceof TLRPC.TL_documentAttributeFilename) {
-                        fileName = documentAttribute.file_name;
-                    }
+        // Prefer the filename carried by Telegram. file_name_fixed may be
+        // populated from a local/cache representation and must not replace a
+        // user's original name with an internal cache name.
+        if (!TextUtils.isEmpty(document.file_name)) {
+            fileName = document.file_name;
+        } else if (document.attributes != null) {
+            for (int a = 0; a < document.attributes.size(); a++) {
+                TLRPC.DocumentAttribute documentAttribute = document.attributes.get(a);
+                if (documentAttribute instanceof TLRPC.TL_documentAttributeFilename && !TextUtils.isEmpty(documentAttribute.file_name)) {
+                    fileName = documentAttribute.file_name;
+                    break;
                 }
             }
+        }
+        if (TextUtils.isEmpty(fileName) && !TextUtils.isEmpty(document.file_name_fixed)) {
+            fileName = document.file_name_fixed;
         }
         fileName = fixFileName(fileName);
         return fileName != null ? fileName : "";

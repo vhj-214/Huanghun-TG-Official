@@ -11,11 +11,6 @@ import androidx.annotation.IntDef;
 import androidx.annotation.Keep;
 import androidx.collection.LongSparseArray;
 
-import com.google.android.gms.common.ConnectionResult;
-import com.google.android.gms.common.GoogleApiAvailability;
-import com.google.firebase.FirebaseApp;
-import com.google.firebase.messaging.FirebaseMessaging;
-
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.voip.VoIPGroupNotification;
@@ -23,6 +18,7 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.NativeByteBuffer;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_update;
+import org.unifiedpush.android.connector.UnifiedPush;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -31,73 +27,79 @@ import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 
+import xyz.nextalone.nagram.NaConfig;
+
 @Keep
 public class PushListenerController {
     public static final int PUSH_TYPE_FIREBASE = 2,
+        PUSH_TYPE_SIMPLE = 4,
+        PUSH_TYPE_WEB = 10,
         PUSH_TYPE_HUAWEI = 13;
 
     @Retention(RetentionPolicy.SOURCE)
     @IntDef({
             PUSH_TYPE_FIREBASE,
+            PUSH_TYPE_SIMPLE,
+            PUSH_TYPE_WEB,
             PUSH_TYPE_HUAWEI
     })
     public @interface PushType {}
 
     public static final int NOTIFICATION_ID = 1;
-    private static CountDownLatch countDownLatch = new CountDownLatch(1);
 
-    public static void sendRegistrationToServer(@PushType int pushType, String token) {
-        Utilities.stageQueue.postRunnable(() -> {
-            ConnectionsManager.setRegId(token, pushType, SharedConfig.pushStringStatus);
-            if (token == null) {
-                return;
-            }
-            boolean sendStat = false;
-            if (SharedConfig.pushStringGetTimeStart != 0 && SharedConfig.pushStringGetTimeEnd != 0 && (!SharedConfig.pushStatSent || !TextUtils.equals(SharedConfig.pushString, token))) {
-                sendStat = true;
-                SharedConfig.pushStatSent = false;
-            }
-            SharedConfig.pushString = token;
-            SharedConfig.pushType = pushType;
-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                UserConfig userConfig = UserConfig.getInstance(a);
-                userConfig.registeredForPush = false;
-                userConfig.saveConfig(false);
-                if (userConfig.getClientUserId() != 0) {
-                    final int currentAccount = a;
-                    if (sendStat) {
-                        String tag = pushType == PUSH_TYPE_FIREBASE ? "fcm" : "hcm";
-                        TLRPC.TL_help_saveAppLog req = new TLRPC.TL_help_saveAppLog();
-                        TLRPC.TL_inputAppEvent event = new TLRPC.TL_inputAppEvent();
-                        event.time = SharedConfig.pushStringGetTimeStart;
-                        event.type = tag + "_token_request";
-                        event.peer = 0;
-                        event.data = new TLRPC.TL_jsonNull();
-                        req.events.add(event);
 
-                        event = new TLRPC.TL_inputAppEvent();
-                        event.time = SharedConfig.pushStringGetTimeEnd;
-                        event.type = tag + "_token_response";
-                        event.peer = SharedConfig.pushStringGetTimeEnd - SharedConfig.pushStringGetTimeStart;
-                        event.data = new TLRPC.TL_jsonNull();
-                        req.events.add(event);
+    private static void sendRegistrationToServerInternal(@PushType int pushType, String token) {
+        if (isPushTypeDisabled(pushType)) {
+            return;
+        }
+        ConnectionsManager.setRegId(token, pushType, SharedConfig.pushStringStatus);
+        if (token == null) {
+            return;
+        }
+        boolean sendStat = false;
+        if (SharedConfig.pushStringGetTimeStart != 0 && SharedConfig.pushStringGetTimeEnd != 0 && (!SharedConfig.pushStatSent || !TextUtils.equals(SharedConfig.pushString, token))) {
+            sendStat = true;
+            SharedConfig.pushStatSent = false;
+        }
+        SharedConfig.pushString = token;
+        SharedConfig.pushType = pushType;
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            UserConfig userConfig = UserConfig.getInstance(a);
+            userConfig.registeredForPush = false;
+            userConfig.saveConfig(false);
+            if (userConfig.getClientUserId() != 0) {
+                final int currentAccount = a;
+                if (sendStat) {
+                    String tag = pushType == PUSH_TYPE_FIREBASE ? "fcm" : (pushType == PUSH_TYPE_HUAWEI ? "hcm" : "up");
+                    TLRPC.TL_help_saveAppLog req = new TLRPC.TL_help_saveAppLog();
+                    TLRPC.TL_inputAppEvent event = new TLRPC.TL_inputAppEvent();
+                    event.time = SharedConfig.pushStringGetTimeStart;
+                    event.type = tag + "_token_request";
+                    event.peer = 0;
+                    event.data = new TLRPC.TL_jsonNull();
+                    req.events.add(event);
 
-                        sendStat = false;
-                        SharedConfig.pushStatSent = true;
-                        SharedConfig.saveConfig();
-                        ConnectionsManager.getInstance(currentAccount).sendRequest(req, null);
-                    }
-                    AndroidUtilities.runOnUIThread(() -> MessagesController.getInstance(currentAccount).registerForPush(pushType, token));
+                    event = new TLRPC.TL_inputAppEvent();
+                    event.time = SharedConfig.pushStringGetTimeEnd;
+                    event.type = tag + "_token_response";
+                    event.peer = SharedConfig.pushStringGetTimeEnd - SharedConfig.pushStringGetTimeStart;
+                    event.data = new TLRPC.TL_jsonNull();
+                    req.events.add(event);
+
+                    sendStat = false;
+                    SharedConfig.pushStatSent = true;
+                    SharedConfig.saveConfig();
+                    ConnectionsManager.getInstance(currentAccount).sendRequest(req, null);
                 }
+                AndroidUtilities.runOnUIThread(() -> MessagesController.getInstance(currentAccount).registerForPush(pushType, token));
             }
-        });
+        }
     }
 
     public static void processRemoteMessage(@PushType int pushType, String data, long time) {
-        String tag = pushType == PUSH_TYPE_FIREBASE ? "FCM" : "HCM";
-        if (BuildVars.LOGS_ENABLED) {
-            FileLog.d(tag + " PRE START PROCESSING");
-        }
+        String tag = pushType == PUSH_TYPE_FIREBASE ? "FCM" : (pushType == PUSH_TYPE_HUAWEI ? "HCM" : "UP");
+        CountDownLatch countDownLatch = new CountDownLatch(1);
+        FileLog.d(tag + " PRE START PROCESSING");
         long receiveTime = SystemClock.elapsedRealtime();
         AndroidUtilities.runOnUIThread(() -> {
             if (BuildVars.LOGS_ENABLED) {
@@ -128,7 +130,7 @@ public class PushListenerController {
                     byte[] inAuthKeyId = new byte[8];
                     buffer.readBytes(inAuthKeyId, true);
                     if (!Arrays.equals(SharedConfig.pushAuthKeyId, inAuthKeyId)) {
-                        onDecryptError();
+                        onDecryptError(countDownLatch);
                         if (BuildVars.LOGS_ENABLED) {
                             FileLog.d(String.format(Locale.US, tag + " DECRYPT ERROR 2 k1=%s k2=%s, key=%s", Utilities.bytesToHex(SharedConfig.pushAuthKeyId), Utilities.bytesToHex(inAuthKeyId), Utilities.bytesToHex(SharedConfig.pushAuthKey)));
                         }
@@ -143,7 +145,7 @@ public class PushListenerController {
 
                     byte[] messageKeyFull = Utilities.computeSHA256(SharedConfig.pushAuthKey, 88 + 8, 32, buffer.buffer, 24, buffer.buffer.limit());
                     if (!Utilities.arraysEquals(messageKey, 0, messageKeyFull, 8)) {
-                        onDecryptError();
+                        onDecryptError(countDownLatch);
                         if (BuildVars.LOGS_ENABLED) {
                             FileLog.d(String.format(tag + " DECRYPT ERROR 3, key = %s", Utilities.bytesToHex(SharedConfig.pushAuthKey)));
                         }
@@ -225,17 +227,6 @@ public class PushListenerController {
                         FileLog.d(tag + " " + loc_key);
                     }
                     switch (loc_key) {
-                        case "MESSAGE_WALLET_TONCONNECT_REQUEST":
-                        case "MESSAGE_WALLET_TONCONNECT_REQUEST_DAPP": {
-                            JSONArray args = json.optJSONArray("loc_args");
-                            String dapp = "MESSAGE_WALLET_TONCONNECT_REQUEST_DAPP".equals(loc_key) && args != null
-                                    ? args.optString(1, null) : null;
-                            NotificationsController.getInstance(currentAccount).showTonConnectNotification(dapp, time);
-                            ConnectionsManager.onInternalPushReceived(currentAccount);
-                            ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
-                            countDownLatch.countDown();
-                            return;
-                        }
                         case "DC_UPDATE": {
                             int dc = custom.getInt("dc");
                             String addr = custom.getString("addr");
@@ -290,12 +281,19 @@ public class PushListenerController {
                                     args[a] = loc_args.getString(a);
                                 }
                             } else {
+                                countDownLatch.countDown();
                                 return;
                             }
-                            if (args.length < 2) return;
+                            if (args.length < 2) {
+                                countDownLatch.countDown();
+                                return;
+                            }
 
                             final String data_url = custom.optString("url");
-                            if (TextUtils.isEmpty(data_url)) return;
+                            if (TextUtils.isEmpty(data_url)) {
+                                countDownLatch.countDown();
+                                return;
+                            }
 
                             final long dialogId = UserObject.OAUTH; // UserConfig.getInstance(currentAccount).getClientUserId();
                             final String messageText = LocaleController.formatString(R.string.BotAuthNotification, args[0], args[1]);
@@ -570,22 +568,6 @@ public class PushListenerController {
                                         case "MESSAGE_RECURRING_PAY": {
                                             messageText = LocaleController.formatString("NotificationMessageRecurringPay", R.string.NotificationMessageRecurringPay, args[0], args[1]);
                                             message1 = getString(R.string.PaymentInvoice);
-                                            break;
-                                        }
-                                        case "MESSAGE_GRAM_TRANSFER":
-                                        case "MESSAGE_GRAM_TRANSFER_COMMENT":
-                                        case "MESSAGE_GRAM_TRANSFER_UNKNOWN":
-                                        case "MESSAGE_GRAM_TRANSFER_UNKNOWN_COMMENT": {
-                                            boolean unknown = loc_key.startsWith("MESSAGE_GRAM_TRANSFER_UNKNOWN");
-                                            boolean comment = loc_key.endsWith("_COMMENT");
-                                            if (args == null || args.length < (comment ? 3 : 2)) {
-                                                break;
-                                            }
-                                            int stringId = unknown
-                                                    ? (comment ? R.string.NotificationGramTransferUnknownComment : R.string.NotificationGramTransferUnknown)
-                                                    : (comment ? R.string.NotificationGramTransferComment : R.string.NotificationGramTransfer);
-                                            messageText = LocaleController.formatString(stringId, (Object[]) args);
-                                            message1 = messageText;
                                             break;
                                         }
                                         case "MESSAGE_TEXT":
@@ -1444,9 +1426,8 @@ public class PushListenerController {
                                     FileLog.d(tag + " received message notification " + loc_key + " for dialogId = " + dialogId + " mid = " + msg_id);
                                 }
                                 if (messageText != null) {
-                                    boolean isStoryReaction = loc_key.equals("REACT_STORY") || loc_key.equals("REACT_STORY_HIDDEN");
                                     TLRPC.TL_message messageOwner = new TLRPC.TL_message();
-                                    if (isStoryReaction && msg_id > 0) {
+                                    if (loc_key.startsWith("REACT_STORY") && msg_id > 0) {
                                         msg_id = -msg_id;
                                     }
                                     messageOwner.id = msg_id;
@@ -1493,7 +1474,7 @@ public class PushListenerController {
                                         messageObject.messageOwner.reply_to.forum_topic = true;
                                         messageObject.messageOwner.reply_to.reply_to_top_id = topicId;
                                     }
-                                    messageObject.isStoryReactionPush = isStoryReaction;
+                                    messageObject.isStoryReactionPush = loc_key.startsWith("REACT_STORY");
                                     messageObject.isReactionPush = !messageObject.isStoryReactionPush && (loc_key.startsWith("REACT_") || loc_key.startsWith("CHAT_REACT_"));
                                     messageObject.isStoryPush = loc_key.equals("STORY_NOTEXT") || loc_key.equals("STORY_HIDDEN_AUTHOR");
                                     messageObject.isLiveStoryPush = loc_key.equals("STORY_LIVE");
@@ -1528,7 +1509,7 @@ public class PushListenerController {
                         ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
                         countDownLatch.countDown();
                     } else {
-                        onDecryptError();
+                        onDecryptError(countDownLatch);
                     }
                     if (BuildVars.LOGS_ENABLED) {
                         FileLog.e("error in loc_key = " + loc_key + " json " + jsonString);
@@ -1660,98 +1641,6 @@ public class PushListenerController {
             case "CHAT_REACT_GIF": {
                 return LocaleController.formatString(R.string.PushChatReactGif, args);
             }
-            case "REACT_PHOTO_SECRET": {
-                return LocaleController.formatString(R.string.PushReactPhotoSecret, args);
-            }
-            case "REACT_VIDEO_SECRET": {
-                return LocaleController.formatString(R.string.PushReactVideoSecret, args);
-            }
-            case "REACT_TODO_APPEND":
-            case "REACT_TODO_DONE": {
-                return LocaleController.formatString(R.string.PushReactTodoUpdate, args);
-            }
-            case "REACT_GAME_SCORE": {
-                return LocaleController.formatString(R.string.PushReactGameScore, args);
-            }
-            case "REACT_PAID_MEDIA": {
-                return LocaleController.formatString(R.string.PushReactPaidMedia, args);
-            }
-            case "REACT_STORY_MENTION": {
-                return LocaleController.formatString(R.string.PushReactStoryMention, args);
-            }
-            case "REACT_GIVEAWAY_STARS": {
-                return LocaleController.formatString(R.string.NotificationReactGiveaway, args);
-            }
-            case "REACT_GIFTCODE": {
-                return LocaleController.formatString(R.string.PushReactGiftCode, args);
-            }
-            case "REACT_THEME":
-            case "REACT_GIFT_THEME":
-            case "REACT_NOTHEME": {
-                return LocaleController.formatString(R.string.PushReactThemeChange, args);
-            }
-            case "REACT_WALLPAPER": {
-                return LocaleController.formatString(R.string.PushReactWallpaper, args);
-            }
-            case "REACT_SAME_WALLPAPER": {
-                return LocaleController.formatString(R.string.PushReactSameWallpaper, args);
-            }
-            case "REACT_SUGGEST_USERPIC": {
-                return LocaleController.formatString(R.string.PushReactSuggestUserpic, args);
-            }
-            case "REACT_SUGGEST_BIRTHDAY": {
-                return LocaleController.formatString(R.string.PushReactSuggestBirthday, args);
-            }
-            case "REACT_RECURRING_PAY": {
-                return LocaleController.formatString(R.string.PushReactRecurringPay, args);
-            }
-            case "REACT_STARGIFT": {
-                return LocaleController.formatString(R.string.PushReactStarGift, args);
-            }
-            case "REACT_UNIQUE_STARGIFT": {
-                return LocaleController.formatString(R.string.PushReactUniqueStarGift, args);
-            }
-            case "REACT_STARGIFT_UPGRADE": {
-                return LocaleController.formatString(R.string.PushReactStarGiftUpgrade, args);
-            }
-            case "REACT_STARGIFT_PREPAID_UPGRADE": {
-                return LocaleController.formatString(R.string.PushReactStarGiftPrepaidUpgrade, args);
-            }
-            case "REACT_STARGIFT_UNPACK_UPGRADE": {
-                return LocaleController.formatString(R.string.PushReactStarGiftUnpackUpgrade, args);
-            }
-            case "REACT_GRAM_TRANSFER": {
-                return LocaleController.formatString(R.string.PushReactGramTransfer, args);
-            }
-            case "REACT_GRAM_TRANSFER_COMMENT": {
-                return LocaleController.formatString(R.string.PushReactGramTransferComment, args);
-            }
-            case "REACT_WALLET_TONCONNECT_REQUEST": {
-                return LocaleController.formatString(R.string.PushReactWalletTonConnectRequest, args);
-            }
-            case "REACT_PROXIMITY": {
-                return LocaleController.formatString(R.string.PushReactProximity, args);
-            }
-            case "REACT_SCREENSHOT": {
-                return LocaleController.formatString(R.string.PushReactScreenshot, args);
-            }
-            case "CHAT_REACT_GAME_SCORE": {
-                return LocaleController.formatString(R.string.PushChatReactGameScore, args);
-            }
-            case "CHAT_REACT_STORY": {
-                return LocaleController.formatString(R.string.PushChatReactStory, args);
-            }
-            case "CHAT_REACT_THEME":
-            case "CHAT_REACT_NOTHEME": {
-                return LocaleController.formatString(R.string.PushChatReactThemeChange, args);
-            }
-            case "CHAT_REACT_POLL_APPEND": {
-                return LocaleController.formatString(R.string.PushChatReactPollUpdate, args);
-            }
-            case "CHAT_REACT_TODO_APPEND":
-            case "CHAT_REACT_TODO_DONE": {
-                return LocaleController.formatString(R.string.PushChatReactTodoUpdate, args);
-            }
             /* stories */
             case "REACT_STORY": {
                 return LocaleController.formatString(R.string.PushReactStory, args);
@@ -1763,7 +1652,7 @@ public class PushListenerController {
         return null;
     }
 
-    private static void onDecryptError() {
+    private static void onDecryptError(CountDownLatch countDownLatch) {
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             if (UserConfig.getInstance(a).isClientActivated()) {
                 ConnectionsManager.onInternalPushReceived(a);
@@ -1782,73 +1671,149 @@ public class PushListenerController {
         int getPushType();
     }
 
-    public final static class GooglePushListenerServiceProvider implements IPushListenerServiceProvider {
-        public final static GooglePushListenerServiceProvider INSTANCE = new GooglePushListenerServiceProvider();
+    private static IPushListenerServiceProvider instance = null;
 
-        private Boolean hasServices;
-
-        private GooglePushListenerServiceProvider() {}
+    private static class DummyPushProvider implements IPushListenerServiceProvider {
+        @Override
+        public boolean hasServices() {
+            return false;
+        }
 
         @Override
         public String getLogTitle() {
-            return "Google Play Services";
+            return "Dummy";
+        }
+
+        @Override
+        public void onRequestPushToken() {
+
         }
 
         @Override
         public int getPushType() {
             return PUSH_TYPE_FIREBASE;
         }
-
-        @Override
-        public void onRequestPushToken() {
-            String currentPushString = SharedConfig.pushString;
-            if (!TextUtils.isEmpty(currentPushString)) {
-                if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
-                    FileLog.d("FCM regId = " + currentPushString);
-                }
-            } else {
-                if (BuildVars.LOGS_ENABLED) {
-                    FileLog.d("FCM Registration not found.");
-                }
-            }
-            Utilities.globalQueue.postRunnable(() -> {
-                try {
-                    SharedConfig.pushStringGetTimeStart = SystemClock.elapsedRealtime();
-                    FirebaseApp.initializeApp(ApplicationLoader.applicationContext);
-                    FirebaseMessaging.getInstance().getToken()
-                            .addOnCompleteListener(task -> {
-                                SharedConfig.pushStringGetTimeEnd = SystemClock.elapsedRealtime();
-                                if (!task.isSuccessful()) {
-                                    if (BuildVars.LOGS_ENABLED) {
-                                        FileLog.d("Failed to get regid");
-                                    }
-                                    SharedConfig.pushStringStatus = "__FIREBASE_FAILED__";
-                                    PushListenerController.sendRegistrationToServer(getPushType(), null);
-                                    return;
-                                }
-                                String token = task.getResult();
-                                if (!TextUtils.isEmpty(token)) {
-                                    PushListenerController.sendRegistrationToServer(getPushType(), token);
-                                }
-                            });
-                } catch (Throwable e) {
-                    FileLog.e(e);
-                }
-            });
-        }
-
-        @Override
-        public boolean hasServices() {
-            if (hasServices == null) {
-                try {
-                    int resultCode = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(ApplicationLoader.applicationContext);
-                    hasServices = resultCode == ConnectionResult.SUCCESS;
-                } catch (Exception e) {
-                    FileLog.e(e);
-                    hasServices = false;
-                }
-            }
-            return hasServices;
-        }
     }
+
+    public static IPushListenerServiceProvider getProvider() {
+        if (instance != null)
+            return instance;
+        switch (NaConfig.INSTANCE.getPushServiceType().Int()) {
+            case 1:
+            case 3: {
+                instance = new GooglePushListenerServiceProvider();
+                break;
+            }
+            case 2: {
+                instance = new UnifiedPushListenerServiceProvider();
+                break;
+            }
+            default: {
+                instance = new DummyPushProvider();
+                break;
+            }
+        }
+        return instance;
+    }
+
+    // UP start
+    public static void sendRegistrationToServer(@PushType int pushType, String token) {
+        Utilities.stageQueue.postRunnable(() -> sendRegistrationToServerInternal(pushType, token));
+    }
+
+    public static void sendWebPushRegistrationToServer(String token, String simplePushToken) {
+        Utilities.stageQueue.postRunnable(() -> {
+            if (isPushTypeDisabled(PUSH_TYPE_WEB)) {
+                return;
+            }
+            NaConfig.INSTANCE.getPushServiceTypeUnifiedSimple().setConfigString(simplePushToken);
+            sendRegistrationToServerInternal(PUSH_TYPE_WEB, token);
+        });
+    }
+
+    public static void refreshRegistration() {
+        Utilities.stageQueue.postRunnable(() -> {
+            if (!TextUtils.isEmpty(SharedConfig.pushString)) {
+                sendRegistrationToServerInternal(SharedConfig.pushType, SharedConfig.pushString);
+            }
+        });
+    }
+
+    public static void reconcilePushRegistration() {
+        Utilities.stageQueue.postRunnable(() -> {
+            int serviceType = NaConfig.INSTANCE.getPushServiceType().Int();
+            boolean googlePush = serviceType == 1 || serviceType == 3;
+            boolean unifiedPushAvailable = serviceType == 2 && UnifiedPush.getAckDistributor(ApplicationLoader.applicationContext) != null;
+            int expectedPushType = serviceType == 2 ? PUSH_TYPE_WEB : PUSH_TYPE_FIREBASE;
+            if ((!googlePush && !unifiedPushAvailable) || SharedConfig.pushType != expectedPushType) {
+                unregisterCurrentPushInternal();
+            }
+            if (!unifiedPushAvailable) {
+                unregisterSimplePush();
+            }
+            if (serviceType != 2) {
+                UnifiedPush.unregister(ApplicationLoader.applicationContext, "default");
+            }
+        });
+    }
+
+    public static void unregisterSimplePush() {
+        String token = NaConfig.getPreferences().getString(NaConfig.INSTANCE.getPushServiceTypeUnifiedSimple().getKey(), "");
+        NaConfig.INSTANCE.getPushServiceTypeUnifiedSimple().setConfigString("");
+        unregisterPush(PUSH_TYPE_SIMPLE, token);
+    }
+
+    public static void unregisterWebPush() {
+        Utilities.stageQueue.postRunnable(() -> {
+            if (SharedConfig.pushType != PUSH_TYPE_WEB) {
+                return;
+            }
+            unregisterCurrentPushInternal();
+        });
+    }
+
+    private static void unregisterCurrentPushInternal() {
+        int pushType = SharedConfig.pushType;
+        String token = SharedConfig.pushString;
+        ConnectionsManager.setRegId(null, pushType, SharedConfig.pushStringStatus);
+        SharedConfig.pushString = "";
+        SharedConfig.pushType = PUSH_TYPE_FIREBASE;
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            UserConfig userConfig = UserConfig.getInstance(a);
+            userConfig.registeredForPush = false;
+            userConfig.saveConfig(false);
+        }
+        SharedConfig.saveConfig();
+        unregisterPush(pushType, token);
+    }
+
+    private static void unregisterPush(@PushType int pushType, String token) {
+        if (TextUtils.isEmpty(token)) {
+            return;
+        }
+        Utilities.stageQueue.postRunnable(() -> {
+            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                UserConfig userConfig = UserConfig.getInstance(a);
+                if (userConfig.getClientUserId() != 0) {
+                    final int currentAccount = a;
+                    AndroidUtilities.runOnUIThread(() -> {
+                        MessagesController messagesController = MessagesController.getInstance(currentAccount);
+                        if (pushType == PUSH_TYPE_SIMPLE) {
+                            messagesController.clearSimplePushRegistration();
+                        }
+                        messagesController.unregisterPush(pushType, token);
+                    });
+                }
+            }
+        });
+    }
+
+    private static boolean isPushTypeDisabled(@PushType int pushType) {
+        int serviceType = NaConfig.INSTANCE.getPushServiceType().Int();
+        if (pushType == PUSH_TYPE_WEB || pushType == PUSH_TYPE_SIMPLE) {
+            return serviceType != 2;
+        }
+        return serviceType != 1 && serviceType != 3;
+    }
+    // UP end
 }

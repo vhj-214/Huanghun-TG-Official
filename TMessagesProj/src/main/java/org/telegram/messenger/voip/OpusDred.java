@@ -86,15 +86,15 @@ public final class OpusDred {
     // The server keys, each read in one place
 
     private static boolean isKilled(int account) {
-        return MessagesController.getInstance(account).config.callDredKillswitch.get();
+        return false; // AppGlobalConfig key not ported to the Huanghun config
     }
 
     private static boolean isGroupReceiveKilled(int account) {
-        return MessagesController.getInstance(account).config.groupCallDredReceiveKillswitch.get();
+        return false; // AppGlobalConfig key not ported to the Huanghun config
     }
 
     private static int groupLossPercent(int account) {
-        return MessagesController.getInstance(account).config.groupCallDredLoss.get();
+        return 25; // AppGlobalConfig key not ported to the Huanghun config
     }
 
     // Rebuilding from DRED costs about 6 ms of CPU per 10 ms of lost audio on a Cortex-A53, per speaker: low-end

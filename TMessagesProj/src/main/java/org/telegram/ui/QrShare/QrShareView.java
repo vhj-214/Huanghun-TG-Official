@@ -451,7 +451,7 @@ public class QrShareView extends View {
         icCopy = d(R.drawable.msg_copy);
         icPremiumMain = d(R.drawable.menu_premium_main);
         tabIcons = new Drawable[]{icPalette, icSmile, icGift};
-        logo = new RLottieDrawable(R.raw.plane_logo_plain, dp(60), dp(60), false, null);
+        logo = new RLottieDrawable(R.raw.plane_logo_plain, "qr_share_plane", dp(60), dp(60), false, null);
         logo.setMasterParent(this);
         logo.setAutoRepeat(1);
         logo.setCallback(this);
@@ -2074,7 +2074,7 @@ public class QrShareView extends View {
         if (logoOptimal != null || logo.getIntrinsicWidth() <= 0) return;
         org.telegram.ui.Components.RLottieNative frames = null;
         try {
-            frames = org.telegram.ui.Components.RLottieNative.createFromRawJson(AndroidUtilities.readRes(R.raw.plane_logo_plain));
+            frames = org.telegram.ui.Components.RLottieNative.createFromRawJson(AndroidUtilities.readRes(R.raw.plane_logo_plain), "qr_share_plane", null);
             if (frames == null) return;
             final Bitmap b = Bitmap.createBitmap(logo.getIntrinsicWidth(), logo.getIntrinsicHeight(), Bitmap.Config.ARGB_8888);
             frames.getFrame(Math.min(LOGO_OPTIMAL_FRAME, frames.getFrameCount() - 1), b, true);
@@ -5787,7 +5787,7 @@ public class QrShareView extends View {
         c.scale(ds, ds, cx, py - dp(2) + ps / 2f);
         if (ke < 1f) {
             if (emptyLottie == null) {
-                emptyLottie = new org.telegram.ui.Components.RLottieDrawable(R.raw.qr_resistance_dog, (int) ps, (int) ps, true, null);
+                emptyLottie = new org.telegram.ui.Components.RLottieDrawable(R.raw.qr_resistance_dog, "qr_resistance_dog", (int) ps, (int) ps, true, null);
                 emptyLottie.setAutoRepeat(1);
                 emptyLottie.setAllowDecodeSingleFrame(true);
                 emptyLottie.setMasterParent(this);
@@ -6292,7 +6292,7 @@ public class QrShareView extends View {
 
     private RLottieDrawable toastStar() {
         if (toastStar == null) {
-            toastStar = new RLottieDrawable(R.raw.star_premium_2, dp(27), dp(27));
+            toastStar = new RLottieDrawable(R.raw.star_premium_2, "qr_toast_star", dp(27), dp(27));
             toastStar.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN));
             toastStar.setAutoRepeat(0);
             toastStar.setMasterParent(this);
@@ -6305,7 +6305,7 @@ public class QrShareView extends View {
 
     private RLottieDrawable toastCheck() {
         if (toastCheck == null) {
-            toastCheck = new RLottieDrawable(R.raw.contact_check, dp(28), dp(28));
+            toastCheck = new RLottieDrawable(R.raw.contact_check, "qr_toast_check", dp(28), dp(28));
             // the lottie is a white circle with a BLACK check: luminance → alpha keeps the circle white and cuts the
             // check out (A' = A + lum − 255; RGB = white), so the glass shows through it
             toastCheck.setColorFilter(new android.graphics.ColorMatrixColorFilter(new float[]{
@@ -6324,7 +6324,7 @@ public class QrShareView extends View {
 
     private RLottieDrawable toastSave() {
         if (toastSave == null) {
-            toastSave = new RLottieDrawable(R.raw.ic_save_to_gallery, dp(28), dp(28));
+            toastSave = new RLottieDrawable(R.raw.ic_save_to_gallery, "qr_toast_save", dp(28), dp(28));
             toastSave.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN));
             toastSave.setAutoRepeat(0);
             toastSave.setMasterParent(this);

@@ -91,7 +91,7 @@ public final class CallAudioDevice {
         if (!TextUtils.isEmpty(override)) {
             return override;
         }
-        final String value = MessagesController.getInstance(account).config.callAudioDevice.get();
+        final String value = "java"; // AppGlobalConfig key not ported to the Huanghun config
         return TextUtils.isEmpty(value) ? NAME_JAVA : value;
     }
 

@@ -10,6 +10,7 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.text.Layout;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -20,6 +21,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -31,12 +33,10 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
-import org.telegram.messenger.FileLog;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_bots;
 import org.telegram.ui.ActionBar.MenuDrawable;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.ColoredImageSpan;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
@@ -45,8 +45,19 @@ import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.StaticLayoutEx;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Locale;
 
-public class BotCommandsMenuView extends View implements Theme.Colorable {
+import tw.nekomimi.nekogram.translate.Translator;
+import tw.nekomimi.nekogram.translate.TranslatorKt;
+import tw.nekomimi.nekogram.helpers.BotFatherTranslation;
+import xyz.nextalone.nagram.NaConfig;
+
+public class BotCommandsMenuView extends View {
+
+    private static final HashMap<String, String> commandDescriptionTranslations = new HashMap<>();
+    private static final HashSet<String> commandDescriptionTranslationsInFlight = new HashSet<>();
 
     final RectF rectTmp = new RectF();
     final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -58,7 +69,7 @@ public class BotCommandsMenuView extends View implements Theme.Colorable {
             invalidate();
         }
     };
-    RLottieDrawable webViewAnimation = new RLottieDrawable(R.raw.bot_webview_sheet_to_cross, AndroidUtilities.dp(20), AndroidUtilities.dp(20));
+    RLottieDrawable webViewAnimation = new RLottieDrawable(R.raw.bot_webview_sheet_to_cross, String.valueOf(R.raw.bot_webview_sheet_to_cross) + hashCode(), AndroidUtilities.dp(20), AndroidUtilities.dp(20));
     public boolean expanded;
     float expandProgress;
 
@@ -82,7 +93,7 @@ public class BotCommandsMenuView extends View implements Theme.Colorable {
         backDrawable.setCallback(this);
         textPaint.setTypeface(AndroidUtilities.bold());
         backDrawable.setRoundCap();
-        backgroundDrawable = Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(16), Color.TRANSPARENT, backgroundRippleColor = Theme.getColor(Theme.key_featuredStickers_addButtonPressed));
+        backgroundDrawable = Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(16), Color.TRANSPARENT, Theme.getColor(Theme.key_featuredStickers_addButtonPressed));
         backgroundDrawable.setCallback(this);
         webViewAnimation.setCallback(this);
         webViewAnimation.setMasterParent(this);
@@ -99,41 +110,114 @@ public class BotCommandsMenuView extends View implements Theme.Colorable {
         invalidate();
     }
 
-    @Override
-    public void updateColors() {
-        try {
-            paint.setColor(Theme.getColor(Theme.key_chat_messagePanelVoiceBackground));
-            int textColor = Theme.getColor(Theme.key_chat_messagePanelVoiceDuration);
-            backDrawable.setBackColor(textColor);
-            backDrawable.setIconColor(textColor);
-            if (webViewAnimation != null && (webViewAnimation != lastWebViewAnimation || textColor != lastWebViewAnimationColor)) {
-                lastWebViewAnimation = webViewAnimation;
-                lastWebViewAnimationColor = textColor;
-                webViewAnimation.setColorFilter(new PorterDuffColorFilter(textColor, PorterDuff.Mode.SRC_IN));
-            }
-            final int alpha = textPaint.getAlpha();
-            textPaint.setColor(textColor);
-            if (alpha != 255) {
-                textPaint.setAlpha(alpha);
-            }
-            invalidate();
-        } catch (Exception e) {
-            FileLog.e(e);
+    private void updateColors() {
+        paint.setColor(Theme.getColor(Theme.key_chat_messagePanelVoiceBackground));
+        int textColor = Theme.getColor(Theme.key_chat_messagePanelVoiceDuration);
+        backDrawable.setBackColor(textColor);
+        backDrawable.setIconColor(textColor);
+        if (webViewAnimation != null) {
+            webViewAnimation.setColorFilter(new PorterDuffColorFilter(textColor, PorterDuff.Mode.SRC_IN));
         }
+        textPaint.setColor(textColor);
     }
-
-    @Override
-    public void addColorKeys(java.util.HashSet<Integer> colors) {
-        colors.add(Theme.key_chat_messagePanelVoiceBackground);
-        colors.add(Theme.key_chat_messagePanelVoiceDuration);
-        colors.add(Theme.key_featuredStickers_addButtonPressed);
-    }
-
-    private int backgroundRippleColor;
-    private Object lastWebViewAnimation;
-    private int lastWebViewAnimationColor;
 
     int lastSize;
+
+    @Override
+    public CharSequence getAccessibilityClassName() {
+        return "android.Widget.Button";
+    }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        info.addAction(isOpened()? AccessibilityNodeInfo.AccessibilityAction.ACTION_COLLAPSE : AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND);
+        info.setContentDescription(getString(R.string.AccDescrBotCommands));
+    }
+
+    private static void translateCommandDescription(BotCommandView view, String command, String original) {
+        if (TextUtils.isEmpty(original) || containsChinese(original)) {
+            view.description.setText(original);
+            return;
+        }
+        String localTranslation = BotFatherTranslation.translateCommandDescription(original);
+        if (!TextUtils.isEmpty(localTranslation)) {
+            view.description.setText(localTranslation);
+            return;
+        }
+        if (!NaConfig.INSTANCE.getBotButtonTranslation().Bool()) {
+            view.description.setText(original);
+            return;
+        }
+        boolean hasLetter = false;
+        for (int i = 0; i < original.length(); i++) {
+            if (Character.isLetter(original.charAt(i))) {
+                hasLetter = true;
+                break;
+            }
+        }
+        if (!hasLetter) {
+            view.description.setText(original);
+            return;
+        }
+
+        int provider = NaConfig.INSTANCE.getOutgoingAutoTranslateProvider().Int();
+        String cacheKey = provider + "\u0000" + original;
+        final String cached;
+        synchronized (commandDescriptionTranslations) {
+            cached = commandDescriptionTranslations.get(cacheKey);
+            if (cached == null && !commandDescriptionTranslationsInFlight.contains(cacheKey)) {
+                commandDescriptionTranslationsInFlight.add(cacheKey);
+            } else if (cached == null) {
+                view.description.setText(original);
+                return;
+            }
+        }
+        if (cached != null) {
+            view.description.setText(original + " — " + cached);
+            return;
+        }
+
+        view.description.setText(original);
+        Translator.translateFromWithFallback(new Locale(""), TranslatorKt.getCode2Locale("zh_cn"), original, provider, new Translator.Companion.TranslateCallBack() {
+            @Override
+            public void onSuccess(String translation) {
+                synchronized (commandDescriptionTranslations) {
+                    commandDescriptionTranslationsInFlight.remove(cacheKey);
+                    if (!TextUtils.isEmpty(translation) && !TextUtils.equals(original, translation)) {
+                        if (commandDescriptionTranslations.size() >= 256) {
+                            commandDescriptionTranslations.remove(commandDescriptionTranslations.keySet().iterator().next());
+                        }
+                        commandDescriptionTranslations.put(cacheKey, translation);
+                    }
+                }
+                if (!TextUtils.isEmpty(translation) && !TextUtils.equals(original, translation)) {
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (TextUtils.equals(view.commandStr, command)
+                                && TextUtils.equals(view.originalDescription, original)) {
+                            view.description.setText(original + " — " + translation);
+                        }
+                    });
+                }
+            }
+
+            @Override
+            public void onFailed(boolean unsupported, String message) {
+                synchronized (commandDescriptionTranslations) {
+                    commandDescriptionTranslationsInFlight.remove(cacheKey);
+                }
+            }
+        });
+    }
+
+    private static boolean containsChinese(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (Character.UnicodeScript.of(text.charAt(i)) == Character.UnicodeScript.HAN) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
@@ -186,11 +270,6 @@ public class BotCommandsMenuView extends View implements Theme.Colorable {
             if (drawBackgroundDrawable) {
                 rectTmp.set(0, 0, AndroidUtilities.dp(40) + (menuTextWidth + AndroidUtilities.dp(4)) * expandProgress, getMeasuredHeight());
                 canvas.drawRoundRect(rectTmp, AndroidUtilities.dp(16), AndroidUtilities.dp(16), paint);
-                final int rippleColor = Theme.getColor(Theme.key_featuredStickers_addButtonPressed);
-                if (rippleColor != backgroundRippleColor) {
-                    // follow theme changes
-                    Theme.setSelectorDrawableColor(backgroundDrawable, backgroundRippleColor = rippleColor, true);
-                }
                 backgroundDrawable.setBounds((int) rectTmp.left, (int) rectTmp.top, (int) rectTmp.right, (int) rectTmp.bottom);
                 backgroundDrawable.draw(canvas);
             }
@@ -302,8 +381,7 @@ public class BotCommandsMenuView extends View implements Theme.Colorable {
                 view.command.setText(command);
             }
 
-            view.description.setText(newResultHelp.get(position));
-            view.commandStr = command;
+            view.setBotDescription(command, newResultHelp.get(position));
         }
 
         @Override
@@ -353,6 +431,7 @@ public class BotCommandsMenuView extends View implements Theme.Colorable {
         TextView command;
         TextView description;
         String commandStr;
+        String originalDescription;
 
         public BotCommandView(@NonNull Context context) {
             super(context);
@@ -368,7 +447,7 @@ public class BotCommandsMenuView extends View implements Theme.Colorable {
             };
             NotificationCenter.listenEmojiLoading(description);
             description.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-            ThemeBind.textColor(description, Theme.key_windowBackgroundWhiteBlackText);
+            description.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
             description.setTag(Theme.key_windowBackgroundWhiteBlackText);
             description.setMaxLines(2);
             description.setEllipsize(TextUtils.TruncateAt.END);
@@ -376,13 +455,19 @@ public class BotCommandsMenuView extends View implements Theme.Colorable {
 
             command = new TextView(context);
             command.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-            ThemeBind.textColor(command, Theme.key_windowBackgroundWhiteGrayText);
+            command.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
             command.setTag(Theme.key_windowBackgroundWhiteGrayText);
             addView(command, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0f, Gravity.CENTER_VERTICAL));
         }
 
         public String getCommand() {
             return commandStr;
+        }
+
+        void setBotDescription(String command, String original) {
+            commandStr = command;
+            originalDescription = original;
+            translateCommandDescription(this, command, original);
         }
     }
 

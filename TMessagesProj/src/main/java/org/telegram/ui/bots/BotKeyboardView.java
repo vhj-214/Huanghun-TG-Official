@@ -11,7 +11,6 @@ package org.telegram.ui.bots;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.lerp;
 
-import android.graphics.PorterDuff;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
@@ -19,6 +18,7 @@ import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -33,14 +33,11 @@ import androidx.core.graphics.ColorUtils;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.Emoji;
+import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
-import org.telegram.messenger.utils.tlutils.TLKeyboardHelper;
-import org.telegram.messenger.utils.tlutils.TlUtils;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_keyboard;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AnimatedEmojiSpan;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
@@ -50,10 +47,17 @@ import org.telegram.ui.Components.inset.InAppKeyboardInsetView;
 import org.telegram.ui.Components.spoilers.SpoilersTextView;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Locale;
 
 import me.vkryl.android.animator.ListAnimator;
 import me.vkryl.android.animator.ReplaceAnimator;
 import me.vkryl.core.lambda.Destroyable;
+import tw.nekomimi.nekogram.helpers.BotFatherTranslation;
+import tw.nekomimi.nekogram.translate.Translator;
+import tw.nekomimi.nekogram.translate.TranslatorKt;
+import xyz.nextalone.nagram.NaConfig;
 
 @SuppressLint("ViewConstructor")
 public class BotKeyboardView extends LinearLayout implements InAppKeyboardInsetView, ReplaceAnimator.Callback {
@@ -68,10 +72,12 @@ public class BotKeyboardView extends LinearLayout implements InAppKeyboardInsetV
     private boolean isFullSize;
     private int buttonHeight;
     private final ArrayList<Button> buttonViews = new ArrayList<>();
+    private static final HashMap<String, String> buttonTranslations = new HashMap<>();
+    private static final HashSet<String> translationsInFlight = new HashSet<>();
     private final ScrollView scrollView;
 
     public interface BotKeyboardViewDelegate {
-        void didPressedButton(TL_keyboard.KeyboardButton button);
+        void didPressedButton(TLRPC.KeyboardButton button);
     }
 
     public BotKeyboardView(Context context, Theme.ResourcesProvider resourcesProvider) {
@@ -130,10 +136,6 @@ public class BotKeyboardView extends LinearLayout implements InAppKeyboardInsetV
     }
 
     public void setButtons(TLRPC.TL_replyKeyboardMarkup buttons) {
-        if (TlUtils.tlEquals(buttons, botButtons)) {
-            return;
-        }
-
         botButtons = buttons;
         buttonViews.clear();
 
@@ -153,7 +155,7 @@ public class BotKeyboardView extends LinearLayout implements InAppKeyboardInsetV
             isFullSize = !buttons.resize;
             buttonHeight = !isFullSize ? 44 : (int) Math.max(44, (panelHeight - dp(BORDER_MARGIN * 2) - (botButtons.rows.size() - 1) * dp(MIDDLE_MARGIN)) / botButtons.rows.size() / AndroidUtilities.density);
             for (int a = 0; a < buttons.rows.size(); a++) {
-                TL_keyboard.KeyboardButtonRow row = buttons.rows.get(a);
+                TLRPC.TL_keyboardButtonRow row = buttons.rows.get(a);
 
                 LinearLayout layout = new LinearLayout(getContext());
                 layout.setOrientation(LinearLayout.HORIZONTAL);
@@ -161,7 +163,7 @@ public class BotKeyboardView extends LinearLayout implements InAppKeyboardInsetV
 
                 float weight = 1.0f / row.buttons.size();
                 for (int b = 0; b < row.buttons.size(); b++) {
-                    TL_keyboard.KeyboardButton button = row.buttons.get(b);
+                    TLRPC.KeyboardButton button = row.buttons.get(b);
                     Button textView = new Button(getContext(), button);
                     textView.setPositionFlags(b == 0, a == 0, b == row.buttons.size() - 1, a == buttons.rows.size() - 1);
 
@@ -169,7 +171,7 @@ public class BotKeyboardView extends LinearLayout implements InAppKeyboardInsetV
                     frame.addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
                     layout.addView(frame, LayoutHelper.createLinear(0, LayoutHelper.MATCH_PARENT, weight, 0, 0, b != row.buttons.size() - 1 ? MIDDLE_MARGIN : 0, 0));
-                    textView.setOnClickListener(v -> delegate.didPressedButton((TL_keyboard.KeyboardButton) v.getTag()));
+                    textView.setOnClickListener(v -> delegate.didPressedButton((TLRPC.KeyboardButton) v.getTag()));
                     ScaleStateListAnimator.apply(textView, 0.02f, 1.5f);
                     buttonViews.add(textView);
 
@@ -186,10 +188,10 @@ public class BotKeyboardView extends LinearLayout implements InAppKeyboardInsetV
     private class Button extends FrameLayout {
         private final SpoilersTextView textView;
         private final ImageView icon;
-        private final TL_keyboard.KeyboardButton button;
+        private final TLRPC.KeyboardButton button;
         private boolean isLeft, isTop, isRight, isBottom;
 
-        public Button(Context context, TL_keyboard.KeyboardButton button) {
+        public Button(Context context, TLRPC.KeyboardButton button) {
             super(context);
             this.button = button;
 
@@ -211,8 +213,8 @@ public class BotKeyboardView extends LinearLayout implements InAppKeyboardInsetV
             ssb.append(Emoji.replaceEmoji(button.text, textView.getPaint().getFontMetricsInt(), false));
 
             icon = new ImageView(getContext());
-            ThemeBind.colorFilter(icon, Theme.key_chat_botKeyboardButtonText, BotKeyboardView.this.resourcesProvider, PorterDuff.Mode.SRC_ATOP);
-            if (TLKeyboardHelper.isButtonWebView(button)) {
+            icon.setColorFilter(getThemedColor(Theme.key_chat_botKeyboardButtonText));
+            if (button instanceof TLRPC.TL_keyboardButtonWebView || button instanceof TLRPC.TL_keyboardButtonSimpleWebView) {
                 icon.setImageResource(R.drawable.bot_webview);
                 icon.setVisibility(VISIBLE);
             } else {
@@ -221,6 +223,7 @@ public class BotKeyboardView extends LinearLayout implements InAppKeyboardInsetV
             addView(icon, LayoutHelper.createFrame(12, 12, Gravity.RIGHT | Gravity.TOP, 0, 8, 8, 0));
 
             textView.setText(ssb);
+            translateButtonText(textView, button.text);
         }
 
         public void setPositionFlags(boolean isLeft, boolean isTop, boolean isRight, boolean isBottom) {
@@ -256,6 +259,14 @@ public class BotKeyboardView extends LinearLayout implements InAppKeyboardInsetV
                 }
             }
 
+            // Bot keyboard chips sit above the same wallpaper-backed glass panel as
+            // the chat input. Tone down their fill in liquid-glass mode so the
+            // separate flat button surfaces do not look heavier than that panel.
+            if (LiteMode.isLiquidGlassEnabled()) {
+                color = Theme.multAlpha(color, 0.65f);
+                pressed = Theme.multAlpha(pressed, 0.65f);
+            }
+
             icon.setColorFilter(textColor);
             textView.setTextColor(textColor);
             setBackground(Theme.createSimpleSelectorRoundRectDrawable(
@@ -267,6 +278,79 @@ public class BotKeyboardView extends LinearLayout implements InAppKeyboardInsetV
             ));
         }
 
+    }
+
+    private void translateButtonText(SpoilersTextView textView, String original) {
+        String localTranslation = BotFatherTranslation.translate(original);
+        if (!TextUtils.isEmpty(localTranslation)) {
+            setTranslatedButtonText(textView, original, localTranslation);
+            return;
+        }
+        if (!NaConfig.INSTANCE.getBotButtonTranslation().Bool() || original == null || original.isEmpty() || containsChinese(original)) {
+            return;
+        }
+        boolean hasLetter = false;
+        for (int i = 0; i < original.length(); i++) {
+            if (Character.isLetter(original.charAt(i))) {
+                hasLetter = true;
+                break;
+            }
+        }
+        if (!hasLetter) {
+            return;
+        }
+        int provider = NaConfig.INSTANCE.getOutgoingAutoTranslateProvider().Int();
+        String cacheKey = provider + "\u0000" + original;
+        final String cached;
+        synchronized (buttonTranslations) {
+            cached = buttonTranslations.get(cacheKey);
+            if (cached == null && !translationsInFlight.contains(cacheKey)) {
+                translationsInFlight.add(cacheKey);
+            } else if (cached == null) {
+                return;
+            }
+        }
+        if (cached != null) {
+            setTranslatedButtonText(textView, original, cached);
+            return;
+        }
+        Translator.translateFromWithFallback(new Locale(""), TranslatorKt.getCode2Locale("zh_cn"), original, provider, new Translator.Companion.TranslateCallBack() {
+            @Override
+            public void onSuccess(String translation) {
+                synchronized (buttonTranslations) {
+                    translationsInFlight.remove(cacheKey);
+                    if (translation != null && !translation.isEmpty() && !original.equals(translation)) {
+                        if (buttonTranslations.size() >= 256) {
+                            buttonTranslations.remove(buttonTranslations.keySet().iterator().next());
+                        }
+                        buttonTranslations.put(cacheKey, translation);
+                    }
+                }
+                if (translation != null && !translation.isEmpty() && !original.equals(translation)) {
+                    setTranslatedButtonText(textView, original, translation);
+                }
+            }
+
+            @Override
+            public void onFailed(boolean unsupported, String message) {
+                synchronized (buttonTranslations) {
+                    translationsInFlight.remove(cacheKey);
+                }
+            }
+        });
+    }
+
+    private void setTranslatedButtonText(SpoilersTextView textView, String original, String translation) {
+        textView.setText(Emoji.replaceEmoji(original + " — " + translation, textView.getPaint().getFontMetricsInt(), false));
+    }
+
+    private static boolean containsChinese(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (Character.UnicodeScript.of(text.charAt(i)) == Character.UnicodeScript.HAN) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public int getKeyboardHeight() {

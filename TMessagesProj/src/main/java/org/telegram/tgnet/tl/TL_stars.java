@@ -5789,6 +5789,9 @@ public class TL_stars {
     }
 
     public static final class getStarGiftWithdrawalUrl extends TLObject {
+        // Huanghun local/source compatibility; not additional wire fields.
+        public TLRPC.InputCheckPasswordSRP password; // legacy caller, use tmp_password for latest method
+
         public static final int constructor = 0xc8ca817b;
 
         public int flags;
@@ -5802,6 +5805,13 @@ public class TL_stars {
 
         @Override
         public void serializeToStream(OutputSerializedData stream) {
+            if (tmp_password == null && password != null) {
+                // Legacy callers still obtain an SRP proof; do not reinterpret it as tmp_password.
+                stream.writeInt32(0xd06e93a8);
+                stargift.serializeToStream(stream);
+                password.serializeToStream(stream);
+                return;
+            }
             stream.writeInt32(constructor);
             stream.writeInt32(flags);
             stargift.serializeToStream(stream);

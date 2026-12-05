@@ -42,7 +42,6 @@ import org.telegram.ui.Stories.StoriesListPlaceProvider;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashSet;
 
 public class ProfileChannelCell extends FrameLayout implements Theme.Colorable {
 
@@ -386,6 +385,17 @@ public class ProfileChannelCell extends FrameLayout implements Theme.Colorable {
             });
         }
 
+        public void fetchChannelMsg(TLRPC.ChatFull chatFull) {
+            if (chatFull == null || chatFull.linked_chat_id == 0) {
+                searchId++;
+                loaded = true;
+                messageObjects.clear();
+                done(false);
+                return;
+            }
+            fetch(chatFull.linked_chat_id, 0);
+        }
+
         private ArrayList<Runnable> callbacks = new ArrayList<>();
 
         public void subscribe(Runnable callback) {
@@ -415,10 +425,6 @@ public class ProfileChannelCell extends FrameLayout implements Theme.Colorable {
         subscribersView.setTextColor(headerColor);
         subscribersView.setBackground(Theme.createRoundRectDrawable(dp(9f), dp(9f), Theme.multAlpha(headerColor, .1f)));
         headerView.setTextColor(headerColor);
-    }
-    @Override
-    public void addColorKeys(HashSet<Integer> colors) {
-        colors.add(Theme.key_windowBackgroundWhiteBlueHeader);
     }
 
 }

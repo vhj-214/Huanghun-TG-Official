@@ -46,7 +46,6 @@ import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
@@ -107,7 +106,7 @@ public class SessionCell extends FrameLayout {
 
 
         nameTextView = new TextView(context);
-        ThemeBind.textColor(nameTextView, Theme.key_windowBackgroundWhiteBlackText);
+        nameTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
         nameTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, type == 0 ? 15 : 16);
         nameTextView.setLines(1);
         nameTextView.setTypeface(AndroidUtilities.bold());
@@ -139,7 +138,7 @@ public class SessionCell extends FrameLayout {
         }
 
         detailTextView = new TextView(context);
-        ThemeBind.textColor(detailTextView, Theme.key_windowBackgroundWhiteBlackText);
+        detailTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
         detailTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, type == 0 ? 13 : 14);
         detailTextView.setLines(1);
         detailTextView.setMaxLines(1);
@@ -149,7 +148,7 @@ public class SessionCell extends FrameLayout {
         addView(detailTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, leftMargin, type == 0 ? 28 : 36, rightMargin, 0));
 
         detailExTextView = new TextView(context);
-        ThemeBind.textColor(detailExTextView, Theme.key_windowBackgroundWhiteGrayText3);
+        detailExTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText3));
         detailExTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, type == 0 ? 13 : 14);
         detailExTextView.setLines(1);
         detailExTextView.setMaxLines(1);
@@ -243,18 +242,14 @@ public class SessionCell extends FrameLayout {
             if (spannableStringBuilder.length() != 0) {
                 DotDividerSpan dotDividerSpan = new DotDividerSpan();
                 dotDividerSpan.setTopPadding(dp(1.5f));
-                dotDividerSpan.setSize(7);
-                dotDividerSpan.setDotSize(2);
                 spannableStringBuilder.append(" . ").setSpan(dotDividerSpan, spannableStringBuilder.length() - 2, spannableStringBuilder.length() - 1, 0);
             }
             spannableStringBuilder.append(timeText);
             detailExTextView.setText(spannableStringBuilder);
 
-            stringBuilder = new StringBuilder();
-            stringBuilder.append(session.app_name);
-            stringBuilder.append(" ").append(session.app_version);
-
-            detailTextView.setText(stringBuilder);
+            // Show the application name registered at Telegram (for example,
+            // HuangHunDZ) instead of the locally supplied app version.
+            detailTextView.setText(session.app_name);
         } else if (object instanceof TLRPC.TL_webAuthorization) {
             TLRPC.TL_webAuthorization session = (TLRPC.TL_webAuthorization) object;
             TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(session.bot_id);
@@ -270,7 +265,7 @@ public class SessionCell extends FrameLayout {
 
             setTag(Theme.key_windowBackgroundWhiteGrayText3);
             onlineTextView.setText(LocaleController.stringForMessageListDate(session.date_active));
-            ThemeBind.textColor(onlineTextView, Theme.key_windowBackgroundWhiteGrayText3);
+            onlineTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText3));
 
             StringBuilder stringBuilder = new StringBuilder();
             if (session.ip.length() != 0) {
@@ -363,6 +358,10 @@ public class SessionCell extends FrameLayout {
             iconId = R.drawable.device_desktop_osx;
             colorKey = Theme.key_avatar_backgroundCyan;
             colorKey2 = Theme.key_avatar_background2Cyan;
+        } else if (session.app_name.contains("Nagram X") || session.app_name.contains("NagramX")) {
+            iconId = R.drawable.nagramx_notification;
+            colorKey = Theme.key_avatar_backgroundBlue;
+            colorKey2 = Theme.key_avatar_background2Blue;
         } else if (platform.contains("android")) {
             iconId = deviceModel.contains("tab") ? R.drawable.device_tablet_android : R.drawable.device_phone_android;
             colorKey = Theme.key_avatar_backgroundGreen;
@@ -503,11 +502,9 @@ public class SessionCell extends FrameLayout {
         this.globalGradient = globalGradient;
         showStub = true;
 
-        final TLRPC.TL_authorization auth = new TLRPC.TL_authorization();
-        auth.platform = "android";
-        auth.device_model = (android.os.Build.MANUFACTURER + android.os.Build.MODEL);
-        auth.app_name = "";
-        CombinedDrawable combinedDrawable = createDrawable(42, auth);
+        Drawable iconDrawable = ContextCompat.getDrawable(ApplicationLoader.applicationContext, R.drawable.notification).mutate();
+        iconDrawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_avatar_text), PorterDuff.Mode.SRC_IN));
+        CombinedDrawable combinedDrawable = new CombinedDrawable(Theme.createCircleDrawable(AndroidUtilities.dp(42), Theme.getColor(Theme.key_avatar_backgroundBlue)), iconDrawable);
         if (placeholderImageView != null) {
             placeholderImageView.setImageDrawable(combinedDrawable);
         } else {

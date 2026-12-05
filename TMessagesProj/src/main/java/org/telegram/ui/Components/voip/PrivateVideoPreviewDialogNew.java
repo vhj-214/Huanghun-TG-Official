@@ -797,4 +797,25 @@ public abstract class PrivateVideoPreviewDialogNew extends FrameLayout implement
             textureView.renderer.setMirror(VoIPService.getSharedInstance().isFrontFaceCamera());
         }
     }
+
+    /** Selects the source page before the preview is shown (Huanghun call default camera). */
+    public void setInitialPage(int page) {
+        int target = Math.max(0, Math.min(2, page));
+        if (target == 0) {
+            realCurrentPage = 0;
+            strangeCurrentPage = 0;
+            previousPage = -1;
+            pageOffset = 0f;
+            cameraReady = false;
+            textureView.setAlpha(0f);
+            textureView.setVisibility(GONE);
+            View screencastStub = viewPager.findViewWithTag("screencast_stub");
+            if (screencastStub != null) {
+                screencastStub.setVisibility(VISIBLE);
+            }
+            invalidate();
+            return;
+        }
+        setCurrentPage(target, false);
+    }
 }

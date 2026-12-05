@@ -3003,7 +3003,7 @@ public class TL_update {
     public static class TL_updateNewEphemeralMessage extends TLRPC.Update {
         public static final int constructor = 0x20BCBBA1;
 
-        public TL_ephemeral.EphemeralMessage message;
+        public TLRPC.EphemeralMessage message;
 
         public void readParams(InputSerializedData stream, boolean exception) {
             message = TL_ephemeral.EphemeralMessage.TLdeserialize(stream, stream.readInt32(exception), exception);
@@ -3036,7 +3036,7 @@ public class TL_update {
     public static class TL_updateEditEphemeralMessage extends TLRPC.Update {
         public static final int constructor = 0x4BBB8F01;
 
-        public TL_ephemeral.EphemeralMessage message;
+        public TLRPC.EphemeralMessage message;
 
         public void readParams(InputSerializedData stream, boolean exception) {
             message = TL_ephemeral.EphemeralMessage.TLdeserialize(stream, stream.readInt32(exception), exception);
@@ -3058,7 +3058,7 @@ public class TL_update {
         public int msg_id;
         public byte[] data;
         public long chat_instance;
-        public TL_ephemeral.EphemeralMessage message;
+        public TLRPC.EphemeralMessage message;
 
         public void readParams(InputSerializedData stream, boolean exception) {
             flags = stream.readInt32(exception);

@@ -98,6 +98,44 @@ jlong getCurrentAuthKeyId(JNIEnv *env, jclass c, jint instanceNum) {
     return ConnectionsManager::getInstance(instanceNum).getCurrentAuthKeyId();
 }
 
+jbyteArray getCurrentAuthKey(JNIEnv *env, jclass c, jint instanceNum) {
+    auto authKey = ConnectionsManager::getInstance(instanceNum).getCurrentAuthKey();
+    auto clearAuthKey = [&authKey]() {
+        volatile uint8_t *bytes = authKey.data();
+        for (size_t i = 0; i < authKey.size(); ++i) {
+            bytes[i] = 0;
+        }
+    };
+    if (authKey.size() != 256) {
+        clearAuthKey();
+        return nullptr;
+    }
+    jbyteArray result = env->NewByteArray((jsize) authKey.size());
+    if (result == nullptr) {
+        clearAuthKey();
+        return nullptr;
+    }
+    env->SetByteArrayRegion(result, 0, (jsize) authKey.size(), (const jbyte *) authKey.data());
+    clearAuthKey();
+    return result;
+}
+
+void importAuthKey(JNIEnv *env, jclass c, jint instanceNum, jint datacenterId, jstring address, jint port, jbyteArray authKey) {
+    if (authKey == nullptr || env->GetArrayLength(authKey) != 256 || datacenterId <= 0 || port <= 0 || port > 65535) {
+        return;
+    }
+    const char *addressStr = address != nullptr ? env->GetStringUTFChars(address, 0) : nullptr;
+    jbyte *keyBytes = env->GetByteArrayElements(authKey, nullptr);
+    if (keyBytes != nullptr) {
+        std::vector<uint8_t> key((uint8_t *) keyBytes, (uint8_t *) keyBytes + 256);
+        ConnectionsManager::getInstance(instanceNum).importAuthKey((uint32_t) datacenterId, addressStr != nullptr ? std::string(addressStr) : std::string(), (uint32_t) port, std::move(key));
+        env->ReleaseByteArrayElements(authKey, keyBytes, JNI_ABORT);
+    }
+    if (addressStr != nullptr) {
+        env->ReleaseStringUTFChars(address, addressStr);
+    }
+}
+
 jint isTestBackend(JNIEnv *env, jclass c, jint instanceNum) {
     return ConnectionsManager::getInstance(instanceNum).isTestBackend() ? 1 : 0;
 }
@@ -272,6 +310,10 @@ void updateDcSettings(JNIEnv *env, jclass c, jint instanceNum) {
 
 void moveDatacenter(JNIEnv *env, jclass c, jint instanceNum, jint datacenterId) {
     ConnectionsManager::getInstance(instanceNum).moveToDatacenter(datacenterId);
+}
+
+void moveToDatacenter(JNIEnv *env, jclass c, jint instanceNum, jint datacenterId) {
+    ConnectionsManager::getInstance(instanceNum).moveToDatacenter((uint32_t) datacenterId);
 }
 
 void setIpStrategy(JNIEnv *env, jclass c, jint instanceNum, jbyte value) {
@@ -529,6 +571,8 @@ static JNINativeMethod ConnectionsManagerMethods[] = {
         {"native_getCurrentPingTime", "(I)I", (void *) getCurrentPingTime},
         {"native_getCurrentDatacenterId", "(I)I", (void *) getCurrentDatacenterId},
         {"native_getCurrentAuthKeyId", "(I)J", (void *) getCurrentAuthKeyId},
+        {"native_getCurrentAuthKey", "(I)[B", (void *) getCurrentAuthKey},
+        {"native_importAuthKey", "(IILjava/lang/String;I[B)V", (void *) importAuthKey},
         {"native_isTestBackend", "(I)I", (void *) isTestBackend},
         {"native_getTimeDifference", "(I)I", (void *) getTimeDifference},
         {"native_sendRequest", "(IJIIIZII)V", (void *) sendRequest},
@@ -549,6 +593,7 @@ static JNINativeMethod ConnectionsManagerMethods[] = {
         {"native_resumeNetwork", "(IZ)V", (void *) resumeNetwork},
         {"native_updateDcSettings", "(I)V", (void *) updateDcSettings},
         {"native_moveDatacenter", "(II)V", (void *) moveDatacenter},
+        {"native_moveToDatacenter", "(II)V", (void *) moveToDatacenter},
         {"native_setIpStrategy", "(IB)V", (void *) setIpStrategy},
         {"native_setNetworkAvailable", "(IZIZ)V", (void *) setNetworkAvailable},
         {"native_setPushConnectionEnabled", "(IZ)V", (void *) setPushConnectionEnabled},

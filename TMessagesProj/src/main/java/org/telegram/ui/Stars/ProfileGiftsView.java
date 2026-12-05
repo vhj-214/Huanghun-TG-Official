@@ -24,7 +24,6 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.Utilities;
-import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.ui.ActionBar.ActionBar;
@@ -34,6 +33,7 @@ import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.ButtonBounce;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.ProfileActivity;
+import xyz.nextalone.nagram.helper.LocalProfileGiftHelper;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -131,10 +131,12 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
 
-        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.starUserGiftsLoaded);
+        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.starUserGiftsLoaded);
 
         for (Gift gift : gifts) {
-            gift.emojiDrawable.addView(this);
+            if (gift.emojiDrawable != null) {
+                gift.emojiDrawable.addView(this);
+            }
         }
 
         update();
@@ -147,14 +149,16 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.starUserGiftsLoaded);
 
         for (Gift gift : gifts) {
-            gift.emojiDrawable.removeView(this);
+            if (gift.emojiDrawable != null) {
+                gift.emojiDrawable.removeView(this);
+            }
         }
     }
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.starUserGiftsLoaded) {
-            if ((long) args[0] == dialogId) {
+            if (args.length > 0 && args[0] instanceof Long && (long) args[0] == dialogId) {
                 update();
             }
         }
@@ -167,22 +171,29 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
         public final long documentId;
         public final int color;
         public final String slug;
+        public final TL_stars.TL_starGiftUnique uniqueGift;
         private StarsReactionsSheet.Particles particles;
 
         public int position = -1;
+        /** True only for the visual-only local profile mounting; it never represents server-side pinning. */
+        public boolean localMounted;
 
         public Gift(TL_stars.TL_starGiftUnique gift) {
             id = gift.id;
+            uniqueGift = gift;
             document = gift.getDocument();
             documentId = document == null ? 0 : document.id;
             final TL_stars.starGiftAttributeBackdrop backdrop = findAttribute(gift.attributes, TL_stars.starGiftAttributeBackdrop.class);
-            color = backdrop.center_color | 0xFF000000;
+            final int baseColor = backdrop != null ? backdrop.center_color
+                    : gift.background != null ? gift.background.center_color : 0;
+            color = baseColor | 0xFF000000;
             slug = gift.slug;
             initParticles();
         }
 
         public Gift(TLRPC.TL_emojiStatusCollectible status) {
             id = status.collectible_id;
+            uniqueGift = null;
             document = null;
             documentId = status.document_id;
             color = status.center_color | 0xFF000000;
@@ -216,6 +227,7 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
             animatedFloat = b.animatedFloat;
             particles = b.particles;
             position = b.position;
+            localMounted = b.localMounted;
         }
 
         public void draw(
@@ -257,32 +269,33 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
     public int maxCount;
 
     public void update() {
-        if (!MessagesController.getInstance(currentAccount).config.enableGiftsInProfile.get()) {
-            return;
-        }
-
-        maxCount = MessagesController.getInstance(currentAccount).config.stargiftsPinnedToTopLimit.get();
+        final boolean serverGiftsEnabled = MessagesController.getInstance(currentAccount).enableGiftsInProfile;
+        maxCount = serverGiftsEnabled ? MessagesController.getInstance(currentAccount).stargiftsPinnedToTopLimit : 0;
         oldGifts.clear();
         oldGifts.addAll(gifts);
         gifts.clear();
         giftIds.clear();
+        list = serverGiftsEnabled ? StarsController.getInstance(currentAccount).getProfileGiftsList(dialogId) : null;
 
-        final TLRPC.EmojiStatus emojiStatus;
-        if (dialogId >= 0) {
-            final TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
-            emojiStatus = user == null ? null : user.emoji_status;
-        } else {
-            final TLRPC.User chat = MessagesController.getInstance(currentAccount).getUser(-dialogId);
-            emojiStatus = chat == null ? null : chat.emoji_status;
+        // Huanghun local profile gifts are visual-only, so they are not present in
+        // the server profile-gifts list. Add every mounted local collectible before
+        // server-pinned gifts and give each one its own stable slot.
+        if (dialogId > 0) {
+            final TLRPC.User profileUser = MessagesController.getInstance(currentAccount).getUser(dialogId);
+            final ArrayList<TLRPC.TL_emojiStatusCollectible> localGifts = LocalProfileGiftHelper.getMountedGifts(profileUser);
+            for (TLRPC.TL_emojiStatusCollectible status : localGifts) {
+                final Gift gift = new Gift(status);
+                gift.localMounted = true;
+                if (giftIds.add(gift.id)) {
+                    gifts.add(gift);
+                }
+            }
         }
-        if (emojiStatus instanceof TLRPC.TL_emojiStatusCollectible) {
-            giftIds.add(((TLRPC.TL_emojiStatusCollectible) emojiStatus).collectible_id);
-        }
-        list = StarsController.getInstance(currentAccount).getProfileGiftsList(dialogId);
+
         if (list != null) {
             for (int i = 0; i < list.gifts.size(); i++) {
                 final TL_stars.SavedStarGift savedGift = list.gifts.get(i);
-                if (!savedGift.unsaved && savedGift.pinned_to_top && savedGift.gift instanceof TL_stars.TL_starGiftUnique) {
+                if (savedGift != null && savedGift.gift != null && !savedGift.unsaved && savedGift.pinned_to_top && savedGift.gift instanceof TL_stars.TL_starGiftUnique) {
                     final Gift gift = new Gift((TL_stars.TL_starGiftUnique) savedGift.gift);
                     if (!giftIds.contains(gift.id)) {
                         gifts.add(gift);
@@ -313,7 +326,9 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
             }
 
             if (oldGift != null) {
+                final boolean localMounted = g.localMounted;
                 g.copy(oldGift);
+                g.localMounted = localMounted;
             } else {
                 g.gradient = new RadialGradient(0, 0, dp(22.5f), new int[]{g.color, Theme.multAlpha(g.color, 0.0f)}, new float[]{0, 1}, Shader.TileMode.CLAMP);
                 g.gradientPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -325,12 +340,15 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
                 }
                 g.animatedFloat = new AnimatedFloat(this, 0, 320, null);
                 g.animatedFloat.force(0.0f);
-                if (isAttachedToWindow()) {
+                if (isAttachedToWindow() && g.emojiDrawable != null) {
                     g.emojiDrawable.addView(this);
                 }
             }
         }
 
+        // A local style set can coexist with server-pinned gifts. Allocate a distinct slot for every
+        // visible item so additional gifts never fall back to the same default corner.
+        maxCount = Math.max(maxCount, gifts.size());
         List<Integer> positions = new ArrayList<>();
         for (int i = 0; i < maxCount; i++) {
             positions.add(i);
@@ -346,7 +364,9 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
                 }
             }
             if (newGift == null) {
-                g.emojiDrawable.removeView(this);
+                if (g.emojiDrawable != null) {
+                    g.emojiDrawable.removeView(this);
+                }
                 g.emojiDrawable = null;
                 g.gradient = null;
             } else {
@@ -408,37 +428,47 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
             float gx, gy;
             float delayValue;
 
-            switch (gift.position) {
-                case 0: // left
-                    gx = acx / 2f - (dp(20) * expandScale);
-                    gy = acy - dp(13);
-                    delayValue = 1.6f;
-                    break;
-                case 1: // top left
-                    gx = acx * 2f / 3f - (dp(6) * expandScale);
-                    gy = ay - dp(4);
-                    delayValue = 0;
-                    break;
-                case 2: // bottom left
-                    gx = acx * 2f / 3f - (dp(12) * expandScale);
-                    gy = ay + ah - dp(16);
-                    delayValue = 0.9f;
-                    break;
-                case 3: // right
-                    gx = acx * 1.5f + (dp(20) * expandScale);
-                    gy = acy - dp(13);
-                    delayValue = 1.6f;
-                    break;
-                case 4: // top right
-                    gx = acx * 4f / 3f + (dp(12) * expandScale);
-                    gy = ay - dp(4);
-                    delayValue = 0.9f;
-                    break;
-                default: // bottom right
-                    gx = acx * 4f / 3f + (dp(12) * expandScale);
-                    gy = ay + ah - dp(16);
-                    delayValue = 0;
-                    break;
+            if (gifts.size() > 6) {
+                // The original layout has six named slots. Larger local style sets use a stable outer ring.
+                final float angle = (float) (-Math.PI / 2.0 + Math.PI * 2.0 * i / gifts.size());
+                final float radiusX = aw * 0.72f + dp(22) * expandScale;
+                final float radiusY = ah * 0.72f + dp(18);
+                gx = acx + (float) Math.cos(angle) * radiusX;
+                gy = acy + (float) Math.sin(angle) * radiusY;
+                delayValue = (i % 4) * 0.45f;
+            } else {
+                switch (gift.position) {
+                    case 0: // left
+                        gx = acx / 2f - (dp(20) * expandScale);
+                        gy = acy - dp(13);
+                        delayValue = 1.6f;
+                        break;
+                    case 1: // top left
+                        gx = acx * 2f / 3f - (dp(6) * expandScale);
+                        gy = ay - dp(4);
+                        delayValue = 0;
+                        break;
+                    case 2: // bottom left
+                        gx = acx * 2f / 3f - (dp(12) * expandScale);
+                        gy = ay + ah - dp(16);
+                        delayValue = 0.9f;
+                        break;
+                    case 3: // right
+                        gx = acx * 1.5f + (dp(20) * expandScale);
+                        gy = acy - dp(13);
+                        delayValue = 1.6f;
+                        break;
+                    case 4: // top right
+                        gx = acx * 4f / 3f + (dp(12) * expandScale);
+                        gy = ay - dp(4);
+                        delayValue = 0.9f;
+                        break;
+                    default: // bottom right
+                        gx = acx * 4f / 3f + (dp(12) * expandScale);
+                        gy = ay + ah - dp(16);
+                        delayValue = 0;
+                        break;
+                }
             }
 
             final float collapseProgressWithEnter;
@@ -507,6 +537,11 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
     }
 
     public void onGiftClick(Gift gift) {
-        Browser.openUrl(getContext(), "https://t.me/nft/" + gift.slug);
+        if (gift == null || gift.uniqueGift == null) {
+            return;
+        }
+        final StarGiftSheet sheet = new StarGiftSheet(getContext(), currentAccount, dialogId, resourcesProvider);
+        sheet.set(gift.uniqueGift, false);
+        sheet.show();
     }
 }

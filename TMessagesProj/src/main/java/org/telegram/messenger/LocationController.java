@@ -21,9 +21,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.TextUtils;
+import android.util.LongSparseArray;
 import android.util.SparseIntArray;
-
-import androidx.collection.LongSparseArray;
 
 import org.telegram.SQLite.SQLiteCursor;
 import org.telegram.SQLite.SQLitePreparedStatement;
@@ -38,6 +37,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+
+import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.location.NekoLocation;
 
 @SuppressLint("MissingPermission")
 public class LocationController extends BaseController implements NotificationCenter.NotificationCenterDelegate, ILocationServiceProvider.IAPIConnectionCallbacks, ILocationServiceProvider.IAPIOnConnectionFailedListener {
@@ -504,11 +506,10 @@ public class LocationController extends BaseController implements NotificationCe
         if (!shouldStopGps()) {
             return false;
         }
-        if (Math.abs(lastLocationSendTime - SystemClock.elapsedRealtime()) < SEND_NEW_LOCATION_TIME) {
-            return false;
+        if (Math.abs(lastLocationSendTime - SystemClock.elapsedRealtime()) >= SEND_NEW_LOCATION_TIME) {
+            return true;
         }
-        // wait for a fix taken after the provider was started, update() sends anyway after LOCATION_ACQUIRE_TIME
-        return lastKnownLocation != null && lastKnownLocation.getElapsedRealtimeNanos() / 1000000 >= lastLocationStartTime;
+        return false;
     }
 
     public void cleanup() {
@@ -529,8 +530,11 @@ public class LocationController extends BaseController implements NotificationCe
     }
 
     private void setLastKnownLocation(Location location) {
-        if (location != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && (SystemClock.elapsedRealtimeNanos() - location.getElapsedRealtimeNanos()) / 1000000000 > 60 * 5) {
+        if (location != null && (SystemClock.elapsedRealtimeNanos() - location.getElapsedRealtimeNanos()) / 1000000000 > 60 * 5) {
             return;
+        }
+        if (NekoConfig.fixDriftingForGoogleMaps() && location != null) {
+            NekoLocation.transform(location);
         }
         lastKnownLocation = location;
         if (lastKnownLocation != null) {
@@ -756,27 +760,20 @@ public class LocationController extends BaseController implements NotificationCe
         try {
             if (PermissionRequest.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION) || PermissionRequest.hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
                 ApplicationLoader.applicationContext.startService(new Intent(ApplicationLoader.applicationContext, LocationSharingService.class));
-            } else {
-                LocationSharingService.showPausedNotification();
             }
         } catch (Throwable e) {
-            // not allowed from background, onAppResumed restarts it once the app is visible
             FileLog.e(e);
-            LocationSharingService.showPausedNotification();
         }
     }
 
     private void stopService() {
         if (getLocationsCount() > 0) {
-            // other accounts are still sharing
+            // Another account still has an active live-location share.
             return;
         }
-        LocationSharingService.hidePausedNotification();
         ApplicationLoader.applicationContext.stopService(new Intent(ApplicationLoader.applicationContext, LocationSharingService.class));
     }
 
-    // startService fails silently in background (after a process restart or a service timeout), so the sharing
-    // would stay in UI without updates and expiration checks; restart the service once the app is visible
     public static void onAppResumed() {
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             if (!UserConfig.getInstance(a).isClientActivated()) {
@@ -836,6 +833,8 @@ public class LocationController extends BaseController implements NotificationCe
         setLastKnownLocation(location);
     }
 
+    // TFOSS it asks properly anyway
+    @SuppressLint("MissingPermission")
     private void start() {
         if (started) {
             return;
@@ -1341,7 +1340,7 @@ public class LocationController extends BaseController implements NotificationCe
                     cityLocation.geo._long = location.getLongitude();
                     cityLocation.query_id = -1;
                     cityLocation.title = city;
-                    cityLocation.icon = onlyCountry ? "country" : "city";
+                    cityLocation.icon = onlyCountry ? "https://ss3.4sqi.net/img/categories_v2/building/government_capitolbuilding_64.png" : "https://ss3.4sqi.net/img/categories_v2/travel/hotel_64.png";
                     cityLocation.emoji = countryCodeToEmoji(countryCode);
                     cityLocation.address = onlyCountry ? LocaleController.getString(R.string.Country) : LocaleController.getString(R.string.PassportCity);
 

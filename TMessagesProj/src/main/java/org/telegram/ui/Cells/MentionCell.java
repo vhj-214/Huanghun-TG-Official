@@ -29,12 +29,13 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.ColoredImageSpan;
+import org.telegram.ui.Components.EmojiTextView;
 import org.telegram.ui.Components.LayoutHelper;
+import tw.nekomimi.nekogram.helpers.BotFatherTranslation;
 
 public class MentionCell extends LinearLayout {
 
@@ -66,15 +67,15 @@ public class MentionCell extends LinearLayout {
                 super.setText(text, type);
             }
         };
-        ThemeBind.textColor(nameTextView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
+        nameTextView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
         nameTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
         nameTextView.setSingleLine(true);
         nameTextView.setGravity(Gravity.LEFT);
         nameTextView.setEllipsize(TextUtils.TruncateAt.END);
         addView(nameTextView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL, 12, 0, 0, 0));
 
-        usernameTextView = new TextView(context);
-        ThemeBind.textColor(usernameTextView, Theme.key_windowBackgroundWhiteGrayText3, resourcesProvider);
+        usernameTextView = new EmojiTextView(context);
+        usernameTextView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText3));
         usernameTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
         usernameTextView.setSingleLine(true);
         usernameTextView.setGravity(Gravity.LEFT);
@@ -258,19 +259,17 @@ public class MentionCell extends LinearLayout {
             nameTextView.setText(command);
         }
 
-        usernameTextView.setText(Emoji.replaceEmoji(help, usernameTextView.getPaint().getFontMetricsInt(), false));
+        String translatedHelp = BotFatherTranslation.translateCommandDescription(help);
+        usernameTextView.setText(translatedHelp != null ? translatedHelp : help);
     }
 
     public void setIsDarkTheme(boolean isDarkTheme) {
         if (isDarkTheme) {
-            // fixed colors: drop the theme-key bindings so a theme switch does not overwrite them
-            ThemeBind.clear(nameTextView);
-            ThemeBind.clear(usernameTextView);
             nameTextView.setTextColor(0xffffffff);
             usernameTextView.setTextColor(0xffbbbbbb);
         } else {
-            ThemeBind.textColor(nameTextView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
-            ThemeBind.textColor(usernameTextView, Theme.key_windowBackgroundWhiteGrayText3, resourcesProvider);
+            nameTextView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+            usernameTextView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText3));
         }
     }
 

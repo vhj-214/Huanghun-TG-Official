@@ -63,7 +63,6 @@ import org.telegram.tgnet.tl.TL_update;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.Bulletin;
@@ -75,6 +74,9 @@ import org.telegram.ui.PaymentFormActivity;
 import org.telegram.ui.ProfileActivity;
 import org.telegram.ui.TON.TONIntroActivity;
 import org.telegram.ui.bots.BotWebViewSheet;
+
+import xyz.nextalone.nagram.helper.LocalProfileGiftHelper;
+import xyz.nextalone.nagram.helper.LocalStarsHelper;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -89,34 +91,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class StarsController {
-
-    /** Bulletin.TimerView remembering its color, so that a ThemeBind binding can follow theme changes */
-    private static class ThemedTimerView extends Bulletin.TimerView {
-        private int appliedColor; // no initializer: set from the super constructor
-
-        public ThemedTimerView(Context context, Theme.ResourcesProvider resourcesProvider) {
-            super(context, resourcesProvider);
-        }
-
-        @Override
-        public void setColor(int color) {
-            super.setColor(color);
-            appliedColor = color;
-            invalidate();
-        }
-
-        private static int getAppliedColor(ThemedTimerView view) {
-            return view.appliedColor;
-        }
-
-        private static void setAppliedColor(ThemedTimerView view, int color) {
-            view.setColor(color);
-        }
-
-        public static void bindColor(ThemedTimerView view, int key, Theme.ResourcesProvider resourcesProvider) {
-            ThemeBind.custom(view, 101, key, resourcesProvider, ThemedTimerView::getAppliedColor, ThemedTimerView::setAppliedColor);
-        }
-    }
 
     public static final String currency = "XTR";
 
@@ -214,8 +188,7 @@ public class StarsController {
                     MessagesController.getInstance(currentAccount).putUsers(r.users, false);
                     MessagesController.getInstance(currentAccount).putChats(r.chats, false);
 
-                    // a page request in flight would add the same transactions again
-                    if (transactions[ALL_TRANSACTIONS].isEmpty() && !loading[ALL_TRANSACTIONS]) {
+                    if (transactions[ALL_TRANSACTIONS].isEmpty()) {
                         for (TL_stars.StarsTransaction t : r.history) {
                             transactions[ALL_TRANSACTIONS].add(t);
                             transactions[t.amount.amount > 0 ? INCOMING_TRANSACTIONS : OUTGOING_TRANSACTIONS].add(t);
@@ -574,7 +547,7 @@ public class StarsController {
     private void bulletinError(String err) {
         BaseFragment fragment = LaunchActivity.getLastFragment();
         BulletinFactory b = fragment != null && fragment.visibleDialog == null ? BulletinFactory.of(fragment) : BulletinFactory.global();
-        b.createSimpleBulletin(R.raw.error, BulletinFactory.errorText(err)).show();
+        b.createSimpleBulletin(R.raw.error, formatString(R.string.UnknownErrorCode, err)).show();
     }
 
 
@@ -1862,6 +1835,7 @@ public class StarsController {
 
         public MessageId message;
         public MessageObject messageObject;
+        public long random_id;
         public ChatActivity chatActivity;
         public Bulletin bulletin;
         public Bulletin.TwoLineAnimatedLottieLayout bulletinLayout;
@@ -1913,6 +1887,7 @@ public class StarsController {
         ) {
             this.message = message;
             this.messageObject = messageObject;
+            this.random_id = Utilities.random.nextLong() & 0xFFFFFFFFL | (currentTime << 32);
             this.chatActivity = chatActivity;
 
             final Context context = getContext(chatActivity);
@@ -1922,9 +1897,9 @@ public class StarsController {
             bulletinButton = new Bulletin.UndoButton(context, true, false, chatActivity.themeDelegate);
             bulletinButton.setText(LocaleController.getString(R.string.StarsSentUndo));
             bulletinButton.setUndoAction(this::cancel);
-            timerView = new ThemedTimerView(context, chatActivity.themeDelegate);
+            timerView = new Bulletin.TimerView(context, chatActivity.themeDelegate);
             timerView.timeLeft = REACTIONS_TIMEOUT;
-            ThemedTimerView.bindColor((ThemedTimerView) timerView, Theme.key_undo_cancelColor, chatActivity.themeDelegate);
+            timerView.setColor(Theme.getColor(Theme.key_undo_cancelColor, chatActivity.themeDelegate));
             bulletinButton.addView(timerView, LayoutHelper.createFrame(20, 20, Gravity.RIGHT | Gravity.CENTER_VERTICAL, 0, 0, 12, 0));
             bulletinButton.undoTextView.setPadding(dp(12), dp(8), dp(20 + 10), dp(8));
             bulletinLayout.setButton(bulletinButton);
@@ -2086,7 +2061,7 @@ public class StarsController {
             final TLRPC.TL_messages_sendPaidReaction req = new TLRPC.TL_messages_sendPaidReaction();
             req.peer = messagesController.getInputPeer(message.did);
             req.msg_id = message.mid;
-            req.random_id = Utilities.random.nextLong() & 0xFFFFFFFFL | ((long) connectionsManager.getCurrentTime() << 32L);
+            req.random_id = random_id;
             req.count = (int) amount;
             req.flags |= 1;
             final long privacyDialogId = getPeerId();
@@ -2184,7 +2159,7 @@ public class StarsController {
             currentPendingReactions = new PendingPaidReactions(key, messageObject, chatActivity, ConnectionsManager.getInstance(currentAccount).getCurrentTime(), affect);
             currentPendingReactions.peer = peer;
         }
-        if (currentPendingReactions.amount + amount > MessagesController.getInstance(currentAccount).config.starsPaidReactionAmountMax.get()) {
+        if (currentPendingReactions.amount + amount > MessagesController.getInstance(currentAccount).starsPaidReactionAmountMax) {
             currentPendingReactions.close();
             currentPendingReactions = new PendingPaidReactions(key, messageObject, chatActivity, ConnectionsManager.getInstance(currentAccount).getCurrentTime(), affect);
         }
@@ -2647,6 +2622,11 @@ public class StarsController {
     }
 
     public void buyStarGift(TL_stars.StarGift gift, boolean anonymous, boolean upgraded, long dialogId, TLRPC.TL_textWithEntities text, Utilities.Callback2<Boolean, String> whenDone) {
+        buyStarGift(gift, anonymous, upgraded, dialogId, text, false, whenDone);
+    }
+
+    /** Official gift flow with an optional local-only payment substitute. */
+    public void buyStarGift(TL_stars.StarGift gift, boolean anonymous, boolean upgraded, long dialogId, TLRPC.TL_textWithEntities text, boolean useLocalPayment, Utilities.Callback2<Boolean, String> whenDone) {
         final Context context = LaunchActivity.instance != null ? LaunchActivity.instance : ApplicationLoader.applicationContext;
         final Theme.ResourcesProvider resourcesProvider = getResourceProvider();
 
@@ -2654,7 +2634,7 @@ public class StarsController {
             return;
         }
 
-        if (!balanceAvailable()) {
+        if (!useLocalPayment && !balanceAvailable()) {
             getBalance(() -> {
                 if (!balanceAvailable()) {
                     bulletinError("NO_BALANCE");
@@ -2663,7 +2643,7 @@ public class StarsController {
                     }
                     return;
                 }
-                buyStarGift(gift, anonymous, upgraded, dialogId, text, whenDone);
+                buyStarGift(gift, anonymous, upgraded, dialogId, text, useLocalPayment, whenDone);
             });
             return;
         }
@@ -2705,6 +2685,16 @@ public class StarsController {
                 _stars += price.amount;
             }
             final long stars = _stars;
+            if (useLocalPayment) {
+                if (!LocalStarsHelper.spend(currentAccount, stars)) {
+                    if (whenDone != null) {
+                        whenDone.run(false, "BALANCE_TOO_LOW");
+                    }
+                    return;
+                }
+                completeLocalStarGiftPurchase(gift, dialogId, stars, whenDone);
+                return;
+            }
             ConnectionsManager.getInstance(currentAccount).sendRequest(req2, (res2, err2) -> AndroidUtilities.runOnUIThread(() -> {
                 final BaseFragment fragment = LaunchActivity.getLastFragment();
                 BulletinFactory b = fragment != null && fragment.visibleDialog == null ? BulletinFactory.of(fragment) : BulletinFactory.global();
@@ -2721,7 +2711,7 @@ public class StarsController {
                         final boolean[] purchased = new boolean[] { false };
                         StarsIntroActivity.StarsNeededSheet sheet = new StarsIntroActivity.StarsNeededSheet(context, resourcesProvider, stars, StarsIntroActivity.StarsNeededSheet.TYPE_STAR_GIFT_BUY, name, () -> {
                             purchased[0] = true;
-                            buyStarGift(gift, anonymous, upgraded, dialogId, text, whenDone);
+                            buyStarGift(gift, anonymous, upgraded, dialogId, text, useLocalPayment, whenDone);
                         }, 0);
                         sheet.setOnDismissListener(d -> {
                             if (whenDone != null && !purchased[0]) {
@@ -2825,12 +2815,28 @@ public class StarsController {
         }));
     }
 
-    @Deprecated
-    public void getResellingGiftForm(TL_stars.StarGift gift, long dialogId, Utilities.Callback<TLRPC.TL_payments_paymentFormStarGift> whenDone) {
-        getResellingGiftForm(gift, dialogId, null, true, whenDone);
+    private void completeLocalStarGiftPurchase(TL_stars.StarGift gift, long dialogId, long stars, Utilities.Callback2<Boolean, String> whenDone) {
+        LocalProfileGiftHelper.addLocalGift(dialogId, gift, "");
+        LocalProfileGiftHelper.notifyProfileGiftChanged(currentAccount, dialogId);
+        invalidateStarGifts();
+        invalidateProfileGifts(dialogId);
+        invalidateTransactions(true);
+        if (whenDone != null) {
+            whenDone.run(true, null);
+        }
+        if (BirthdayController.getInstance(currentAccount).contains(dialogId)) {
+            MessagesController.getInstance(currentAccount).getMainSettings().edit().putBoolean(Calendar.getInstance().get(Calendar.YEAR) + "bdayhint_" + dialogId, false).apply();
+        }
+        MessagesController.getInstance(currentAccount).getMainSettings().edit()
+            .putBoolean("show_gift_for_" + dialogId, true)
+            .putBoolean(Calendar.getInstance().get(Calendar.YEAR) + "show_gift_for_" + dialogId, true)
+            .apply();
+        if (LaunchActivity.instance != null && LaunchActivity.instance.getFireworksOverlay() != null) {
+            LaunchActivity.instance.getFireworksOverlay().start(true);
+        }
     }
 
-    public void getResellingGiftForm(TL_stars.StarGift gift, long dialogId, TLRPC.TL_textWithEntities message, boolean hideMyName, Utilities.Callback<TLRPC.TL_payments_paymentFormStarGift> whenDone) {
+    public void getResellingGiftForm(TL_stars.StarGift gift, long dialogId, Utilities.Callback<TLRPC.TL_payments_paymentFormStarGift> whenDone) {
         final Context context = LaunchActivity.instance != null ? LaunchActivity.instance : ApplicationLoader.applicationContext;
         final Theme.ResourcesProvider resourcesProvider = getResourceProvider();
 
@@ -2847,8 +2853,7 @@ public class StarsController {
                     }
                     return;
                 }
-                // with the same message and name choice: the short overload would drop them
-                getResellingGiftForm(gift, dialogId, message, hideMyName, whenDone);
+                getResellingGiftForm(gift, dialogId, whenDone);
             });
             return;
         }
@@ -2857,8 +2862,6 @@ public class StarsController {
         inputInvoice.slug = gift.slug;
         inputInvoice.to_id = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
         inputInvoice.ton = ton;
-        inputInvoice.message = message;
-        inputInvoice.show_name = !hideMyName;
 
         final TLRPC.TL_payments_getPaymentForm req = new TLRPC.TL_payments_getPaymentForm();
         final JSONObject themeParams = BotWebViewSheet.makeThemeParams(resourcesProvider);
@@ -2889,12 +2892,7 @@ public class StarsController {
         return stars;
     }
 
-    @Deprecated
     public void buyResellingGift(TLRPC.TL_payments_paymentFormStarGift form, TL_stars.StarGift gift, long dialogId, Utilities.Callback2<Boolean, String> whenDone) {
-        buyResellingGift(form, gift, dialogId, null, true, whenDone);
-    }
-
-    public void buyResellingGift(TLRPC.TL_payments_paymentFormStarGift form, TL_stars.StarGift gift, long dialogId, TLRPC.TL_textWithEntities message, boolean hideMyName, Utilities.Callback2<Boolean, String> whenDone) {
         final Context context = LaunchActivity.instance != null ? LaunchActivity.instance : ApplicationLoader.applicationContext;
         final Theme.ResourcesProvider resourcesProvider = getResourceProvider();
 
@@ -2911,7 +2909,7 @@ public class StarsController {
                     }
                     return;
                 }
-                buyResellingGift(form, gift, dialogId, message, hideMyName, whenDone);
+                buyResellingGift(form, gift, dialogId, whenDone);
             });
             return;
         }
@@ -2922,8 +2920,6 @@ public class StarsController {
         inputInvoice.slug = gift.slug;
         inputInvoice.to_id = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
         inputInvoice.ton = ton;
-        inputInvoice.message = message;
-        inputInvoice.show_name = !hideMyName;
 
         final TLRPC.TL_payments_getPaymentForm req = new TLRPC.TL_payments_getPaymentForm();
         final JSONObject themeParams = BotWebViewSheet.makeThemeParams(resourcesProvider);
@@ -2958,8 +2954,7 @@ public class StarsController {
                     final boolean[] purchased = new boolean[] { false };
                     StarsIntroActivity.StarsNeededSheet sheet = new StarsIntroActivity.StarsNeededSheet(context, resourcesProvider, stars, StarsIntroActivity.StarsNeededSheet.TYPE_STAR_GIFT_BUY, name, () -> {
                         purchased[0] = true;
-                        // after the top-up, with the same message and name choice
-                        buyResellingGift(form, gift, dialogId, message, hideMyName, whenDone);
+                        buyResellingGift(form, gift, dialogId, whenDone);
                     }, 0);
                     sheet.setOnDismissListener(d -> {
                         if (whenDone != null && !purchased[0]) {
@@ -3038,62 +3033,6 @@ public class StarsController {
         }
     }
 
-    /**
-     * Reloads every loaded profile list that shows this unique gift: once it is bought, the seller's profile, from
-     * which it was opened, would keep showing it on sale until reopened.
-     */
-    public void invalidateProfileGiftsWith(String slug) {
-        if (TextUtils.isEmpty(slug)) return;
-        final ArrayList<Long> dialogIds = new ArrayList<>();
-        for (int i = 0; i < giftLists.size(); ++i) {
-            if (giftLists.valueAt(i).hasUniqueGift(slug)) dialogIds.add(giftLists.keyAt(i));
-        }
-        for (int i = 0; i < giftCollections.size(); ++i) {
-            final GiftsCollections collections = giftCollections.valueAt(i);
-            boolean has = collections.all != null && collections.all.hasUniqueGift(slug);
-            for (final GiftsList list : collections.gifts.values()) {
-                has = has || list.hasUniqueGift(slug);
-            }
-            if (has && !dialogIds.contains(giftCollections.keyAt(i))) dialogIds.add(giftCollections.keyAt(i));
-        }
-        for (int i = 0; i < dialogIds.size(); ++i) {
-            invalidateProfileGifts(dialogIds.get(i));
-        }
-    }
-
-    /**
-     * Puts a fresh copy of a unique gift into every loaded profile list without reloading them, e.g. once the server
-     * reports a Fragment listing made from the wallet.
-     */
-    public void replaceUniqueGiftLocally(TL_stars.TL_starGiftUnique gift) {
-        if (gift == null || TextUtils.isEmpty(gift.slug)) return;
-        for (int i = 0; i < giftLists.size(); ++i) {
-            giftLists.valueAt(i).replaceUniqueGiftLocally(gift);
-        }
-        for (int i = 0; i < giftCollections.size(); ++i) {
-            final GiftsCollections collections = giftCollections.valueAt(i);
-            if (collections.all != null) {
-                collections.all.replaceUniqueGiftLocally(gift);
-            }
-            for (final GiftsList list : collections.gifts.values()) {
-                list.replaceUniqueGiftLocally(gift);
-            }
-        }
-    }
-
-    // removes a deleted gift from the loaded lists without reloading them (which would reset the scroll)
-    public void removeProfileGiftLocally(long dialogId, TL_stars.SavedStarGift gift) {
-        if (gift == null) return;
-        final GiftsList list = getProfileGiftsList(dialogId, false);
-        if (list != null) {
-            list.removeGiftLocally(gift);
-        }
-        final GiftsCollections collections = giftCollections.get(dialogId);
-        if (collections != null) {
-            collections.removeGiftLocally(gift);
-        }
-    }
-
     public void invalidateProfileGifts(TLRPC.UserFull userFull) {
         if (userFull == null) return;
         long dialogId = userFull.id;
@@ -3164,28 +3103,6 @@ public class StarsController {
             }
             if (all != null) {
                 all.updateGiftsUnsaved(gift, unsaved);
-            }
-        }
-
-        public void removeGiftLocally(TL_stars.SavedStarGift gift) {
-            boolean changed = false;
-            for (final TL_stars.TL_starGiftCollection collection : collections) {
-                final GiftsList list = getListById(collection.collection_id);
-                final boolean removed = list != null && list.removeGiftLocally(gift);
-                if (removed || gift.collection_id.contains(collection.collection_id)) {
-                    collection.gifts_count = Math.max(0, collection.gifts_count - 1);
-                    changed = true;
-                }
-                if (removed) {
-                    updateIcon(collection.collection_id);
-                }
-            }
-            if (all != null) {
-                all.removeGiftLocally(gift);
-            }
-            if (changed) {
-                refilterCollections();
-                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.starUserGiftCollectionsLoaded, dialogId, this);
             }
         }
 
@@ -3555,41 +3472,6 @@ public class StarsController {
             }
         }
 
-        public void replaceUniqueGiftLocally(TL_stars.TL_starGiftUnique gift) {
-            boolean changed = false;
-            for (final TL_stars.SavedStarGift g : gifts) {
-                if (g.gift instanceof TL_stars.TL_starGiftUnique && g.gift != gift && TextUtils.equals(((TL_stars.TL_starGiftUnique) g.gift).slug, gift.slug)) {
-                    g.gift = gift;
-                    changed = true;
-                }
-            }
-            if (changed) {
-                notifyUpdate();
-            }
-        }
-
-        public boolean hasUniqueGift(String slug) {
-            for (int i = 0; i < gifts.size(); ++i) {
-                final TL_stars.SavedStarGift saved = gifts.get(i);
-                if (saved != null && saved.gift instanceof TL_stars.TL_starGiftUnique && TextUtils.equals(saved.gift.slug, slug)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        public boolean removeGiftLocally(TL_stars.SavedStarGift gift) {
-            for (int i = 0; i < gifts.size(); ++i) {
-                if (StarsController.eq(gifts.get(i), gift)) {
-                    gifts.remove(i);
-                    totalCount = Math.max(0, totalCount - 1);
-                    NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.starUserGiftsLoaded, dialogId, GiftsList.this);
-                    return true;
-                }
-            }
-            return false;
-        }
-
         public void updateGiftsUnsaved(TL_stars.SavedStarGift gift, boolean unsaved) {
             boolean changed = false;
             for (final TL_stars.SavedStarGift g : gifts) {
@@ -3699,6 +3581,10 @@ public class StarsController {
             invalidate(true);
         }
 
+        public int getIncludeFlags() {
+            return includeFlags;
+        }
+
         public boolean hasFilters() {
             return !(sort_by_date && includeFlags == (INCLUDE_TYPE_MASK | INCLUDE_VISIBILITY_MASK));
         }
@@ -3799,7 +3685,7 @@ public class StarsController {
                     req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
                 }
                 req.offset = first ? "" : lastOffset;
-                req.limit = first ? Math.max(MessagesController.getInstance(currentAccount).config.stargiftsPinnedToTopLimit.get(), 15) : 30;
+                req.limit = first ? Math.max(MessagesController.getInstance(currentAccount).stargiftsPinnedToTopLimit, 15) : 30;
                 if (isCollection) {
                     req.flags |= 64;
                     req.collection_id = collectionId;
@@ -3943,10 +3829,10 @@ public class StarsController {
                 if (!pin) {
                     return false;
                 }
-                if (pinned.size() + 1 > MessagesController.getInstance(currentAccount).config.stargiftsPinnedToTopLimit.get()) {
+                if (pinned.size() + 1 > MessagesController.getInstance(currentAccount).stargiftsPinnedToTopLimit) {
                     if (fixLimit) {
                         hitLimit = true;
-                        while (pinned.size() > 0 && pinned.size() + 1 > MessagesController.getInstance(currentAccount).config.stargiftsPinnedToTopLimit.get()) {
+                        while (pinned.size() > 0 && pinned.size() + 1 > MessagesController.getInstance(currentAccount).stargiftsPinnedToTopLimit) {
                             TL_stars.SavedStarGift pinnedGift = pinned.remove(pinned.size() - 1);
                             pinnedGift.pinned_to_top = false;
                         }
@@ -3986,53 +3872,6 @@ public class StarsController {
             if (toPosition < 0 || toPosition >= gifts.size()) return;
 
             gifts.add(toPosition, g);
-        }
-
-        /** The order to bring back if the reordering is discarded: the gifts as they are now. */
-        public ArrayList<TL_stars.SavedStarGift> getOrderSnapshot() {
-            return new ArrayList<>(gifts);
-        }
-
-        /** Whether the gifts that were in {@code snapshot} are in another order now (more pages may have loaded since). */
-        public boolean isOrderChanged(ArrayList<TL_stars.SavedStarGift> snapshot) {
-            if (snapshot == null) {
-                return false;
-            }
-            for (int i = 0, n = Math.min(snapshot.size(), gifts.size()); i < n; ++i) {
-                if (!StarsController.eq(snapshot.get(i), gifts.get(i))) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /** Puts the gifts back in the order of {@code snapshot}, locally only; gifts loaded after it stay after them. */
-        public void restoreOrder(ArrayList<TL_stars.SavedStarGift> snapshot) {
-            savedPinnedState = null;
-            if (snapshot == null) {
-                return;
-            }
-            final ArrayList<TL_stars.SavedStarGift> rest = new ArrayList<>(gifts);
-            final ArrayList<TL_stars.SavedStarGift> restored = new ArrayList<>(gifts.size());
-            for (final TL_stars.SavedStarGift old : snapshot) {
-                for (int i = 0; i < rest.size(); ++i) {
-                    if (StarsController.eq(old, rest.get(i))) {
-                        restored.add(rest.remove(i));
-                        break;
-                    }
-                }
-            }
-            restored.addAll(rest);
-            gifts.clear();
-            gifts.addAll(restored);
-        }
-
-        /** Sends the order of a finished reordering when it differs from {@code snapshot}. */
-        public void sendReorder(ArrayList<TL_stars.SavedStarGift> snapshot) {
-            savedPinnedState = null;
-            if (snapshot == null || isOrderChanged(snapshot)) {
-                sendPinnedOrder();
-            }
         }
 
         public void reorderDone() {
@@ -4258,9 +4097,9 @@ public class StarsController {
             bulletinLayout = new Bulletin.TwoLineAnimatedLottieLayout(context, fragment.getResourceProvider());
             bulletinLayout.setAnimation(R.raw.stars_topup);
 
-            timerView = new ThemedTimerView(context, fragment.getResourceProvider());
+            timerView = new Bulletin.TimerView(context, fragment.getResourceProvider());
             timerView.timeLeft = PAID_MESSAGES_TIMEOUT;
-            ThemedTimerView.bindColor((ThemedTimerView) timerView, Theme.key_undo_cancelColor, fragment.getResourceProvider());
+            timerView.setColor(Theme.getColor(Theme.key_undo_cancelColor, fragment.getResourceProvider()));
             bulletinButton = new Bulletin.UndoButton(context, true, false, fragment.getResourceProvider());
             bulletinButton.setText(LocaleController.getString(R.string.StarsSentUndo));
             bulletinButton.setUndoAction(this::undo);

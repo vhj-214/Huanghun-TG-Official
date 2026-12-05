@@ -1,6 +1,7 @@
 package org.telegram.ui.Components.spoilers;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
+import static org.telegram.messenger.AndroidUtilities.dpf2;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
@@ -57,6 +58,8 @@ import java.util.List;
 import java.util.Stack;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+
+import tw.nekomimi.nekogram.NekoConfig;
 
 public class SpoilerEffect extends Drawable {
     public final static int MAX_PARTICLES_PER_ENTITY = measureMaxParticlesCount();
@@ -223,7 +226,9 @@ public class SpoilerEffect extends Drawable {
                 while (it.hasNext()) {
                     Particle p = it.next();
                     if (particlesPool.size() < maxParticles) {
-                        particlesPool.push(p);
+                        if (p != null) {
+                            particlesPool.push(p);
+                        }
                     }
                     it.remove();
                 }
@@ -295,11 +300,15 @@ public class SpoilerEffect extends Drawable {
         Iterator<Particle> it = particles.iterator();
         while (it.hasNext()) {
             Particle p = it.next();
+            if (p == null) {
+                it.remove();
+                continue;
+            }
             if (!getBounds().contains((int) p.x, (int) p.y)) {
                 it.remove();
-            }
-            if (particlesPool.size() < maxParticles) {
-                particlesPool.push(p);
+                if (particlesPool.size() < maxParticles) {
+                    particlesPool.push(p);
+                }
             }
         }
     }
@@ -317,7 +326,7 @@ public class SpoilerEffect extends Drawable {
         canvas.drawRect(bounds, shaderPaint);
         if (LiteMode.isEnabled(LiteMode.FLAG_CHAT_SPOILER)) {
             Choreographer60FpsContent.getInstance().postInvalidateDrawable(this);
-            SpoilerEffectBitmapFactory.getInstance().checkUpdate();
+            SpoilerEffectBitmapFactory.getInstance().checkUpdate(bounds);
         }
     }
 
@@ -330,7 +339,7 @@ public class SpoilerEffect extends Drawable {
         boundsFWithInset.inset(0, AndroidUtilities.dp(VERTICAL_PADDING_DP));
     }
 
-    public void addPoints(SpoilerEffectBitmapFactory.PointsBuffer[] buffers) {
+    public void addPoints(SpoilerEffectBitmapFactory.PointsBuffer[] buffers, Rect clipRegion) {
         if (buffers == null || buffers.length != ALPHAS.length) {
             return;
         }
@@ -356,11 +365,21 @@ public class SpoilerEffect extends Drawable {
         final float insetRight = boundsFWithInset.right;
         final float insetBottom = boundsFWithInset.bottom;
 
+        final float damageM = dpf2(1);
+        final float visibleLeft = clipRegion.left - damageM;
+        final float visibleTop = clipRegion.top - damageM;
+        final float visibleRight = clipRegion.right + damageM;
+        final float visibleBottom = clipRegion.bottom + damageM;
+
         final float hdtMul = dt / 500f;
 
         for (int i = 0, size = particles.size(); i < size; i++) {
             final Particle particle = particles.get(i);
-
+                if (particle == null) {
+                    particles.remove(i);
+                    i--;
+                    continue;
+                }
             final float newCurrentTime = Math.min(particle.currentTime + dt, particle.lifeTime);
             particle.currentTime = newCurrentTime;
 
@@ -441,6 +460,10 @@ public class SpoilerEffect extends Drawable {
             final Particle p = particles.get(i);
             final float x = p.x;
             final float y = p.y;
+
+            if (x < visibleLeft || x > visibleRight || y < visibleTop || y > visibleBottom) {
+                continue;
+            }
 
             final int a = p.alpha;
             final float[] points = particlePoints[a];
@@ -627,12 +650,18 @@ public class SpoilerEffect extends Drawable {
      * @param spoilers     Spoilers list to populate
      */
     public static void addSpoilers(@Nullable View v, Layout textLayout, @Nullable Stack<SpoilerEffect> spoilersPool, List<SpoilerEffect> spoilers) {
+        if (NekoConfig.showSpoilersDirectly.Bool()) {
+            return;
+        }
         if (textLayout.getText() instanceof Spanned) {
             addSpoilers(v, textLayout, (Spanned) textLayout.getText(), spoilersPool, spoilers);
         }
     }
 
     public static void addSpoilers(@Nullable View v, Layout textLayout, int left, int right, @Nullable Stack<SpoilerEffect> spoilersPool, List<SpoilerEffect> spoilers) {
+        if (NekoConfig.showSpoilersDirectly.Bool()) {
+            return;
+        }
         if (textLayout.getText() instanceof Spanned) {
             addSpoilers(v, textLayout, left, right, (Spanned) textLayout.getText(), spoilersPool, spoilers, null);
         }

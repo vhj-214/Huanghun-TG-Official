@@ -142,6 +142,18 @@ class WebRtcAudioRecord {
             byteBuffer.clear();
             byteBuffer.put(emptyBytes);
           }
+          // Huanghun virtual camera soundtrack: mixed into the uplink when enabled; no-op otherwise.
+          // Reflective lookup keeps this module free of an app-module compile dependency.
+          try {
+            Class<?> capturerClass = Class.forName("org.telegram.messenger.voip.HuanghunVirtualCameraCapturer");
+            Object virtualAudio = capturerClass.getMethod("getActiveAudioSource").invoke(null);
+            if (virtualAudio != null) {
+              virtualAudio.getClass()
+                  .getMethod("mixInto", java.nio.ByteBuffer.class, int.class, int.class, int.class)
+                  .invoke(virtualAudio, byteBuffer, bytesRead, audioRecord.getSampleRate(), audioRecord.getChannelCount());
+            }
+          } catch (Throwable ignore) {
+          }
           // It's possible we've been shut down during the read, and stopRecording() tried and
           // failed to join this thread. To be a bit safer, try to avoid calling any native methods
           // in case they've been unregistered after stopRecording() returned.

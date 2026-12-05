@@ -22,6 +22,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.drawable.Drawable;
 import android.location.Address;
@@ -34,6 +35,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.text.TextPaint;
 import android.text.TextUtils;
+import android.util.SparseArray;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -52,7 +55,6 @@ import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
-import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLoader;
@@ -67,16 +69,15 @@ import org.telegram.messenger.Utilities;
 import org.telegram.messenger.time.SunDate;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
-import org.telegram.ui.Dictation.SpeechSettingsActivity;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.SimpleActionBarMenu;
+import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.EmojiThemes;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeColors;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.AppIconsSelectorCell;
@@ -108,21 +109,22 @@ import org.telegram.ui.Components.SimpleThemeDescription;
 import org.telegram.ui.Components.SwipeGestureSettingsView;
 import org.telegram.ui.Components.TextHelper;
 import org.telegram.ui.Components.ThemeEditorView;
-import org.telegram.ui.Components.blur3.BlurredBackgroundWithFadeDrawable;
-import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
+import tw.nekomimi.nekogram.helpers.LoginWallpaperHelper;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 import org.telegram.ui.bots.BotWebViewAttachedSheet;
 import org.telegram.ui.bots.BotWebViewSheet;
 import org.telegram.ui.bots.WebViewRequestProps;
 import org.telegram.ui.web.SearchEngine;
+import tw.nekomimi.nekogram.helpers.DynamicVideoWallpaperHelper;
+import tw.nekomimi.nekogram.helpers.MultiDynamicVideoWallpaperHelper;
+import tw.nekomimi.nekogram.settings.HuanghunWallpaperLayout;
+import tw.nekomimi.nekogram.settings.HuanghunVideoLibraryActivity;
 import org.telegram.ui.web.WebBrowserSettings;
-import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Calendar;
-import java.util.HashSet;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -134,6 +136,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
     public final static int THEME_TYPE_NIGHT = 1;
     public final static int THEME_TYPE_OTHER = 2;
     public final static int THEME_TYPE_THEMES_BROWSER = 3;
+    public final static int THEME_TYPE_HUANGHUN_WALLPAPER = 4;
 
     private ListAdapter listAdapter;
     private RecyclerListView listView;
@@ -154,6 +157,19 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
 
     @Keep
     private int backgroundRow;
+    private int staticWallpaperHeaderRow;
+    private int staticWallpaperRow;
+    private int staticWallpaperSectionRow;
+    private int globalDynamicWallpaperRow;
+    private int dynamicVideoWallpaperRow;
+    private int deleteDynamicVideoWallpaperRow;
+    private int multiDynamicVideoWallpaperRow;
+    private int multiDynamicModeRow;
+    private int multiDynamicViewRow;
+    private int wallpaperFeaturesHeaderRow;
+    private int loginWallpaperHeaderRow;
+    private int loginWallpaperChangeRow;
+    private int loginWallpaperDeleteRow;
     private int textSizeHeaderRow;
     @Keep
     private int textSizeRow;
@@ -228,10 +244,11 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
     private int editThemeRow;
     @Keep
     private int createNewThemeRow;
+    private int huanghunDefaultThemeRow;
+    private int deleteCustomThemesRow;
     private int lastShadowRow;
     @Keep
     private int stickersRow;
-    private int speechRow;
     private int stickersInfoRow;
     private int stickersSectionRow, mediaSoundSectionRow, otherSectionRow;
     private int mediaSoundHeaderRow, otherHeaderRow;
@@ -267,6 +284,8 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
     private RLottieDrawable sunDrawable;
 
     private boolean highlightSensitiveRow;
+    private boolean wallpaperPickerOpened;
+    private boolean wallpaperChangedWhilePaused;
     public ThemeActivity highlightSensitiveRow() {
         this.highlightSensitiveRow = true;
         return this;
@@ -303,11 +322,10 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         void onSizeChanged();
     }
 
-    private class TextSizeCell extends FrameLayout implements Theme.Colorable {
+    private class TextSizeCell extends FrameLayout {
 
         private ThemePreviewMessagesCell messagesCell;
         private SeekBarView sizeBar;
-        private TextCheckCell compactModeCell;
         private int startFontSize = 12;
         private int endFontSize = 30;
 
@@ -348,32 +366,11 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
             sizeBar.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             addView(sizeBar, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 38, Gravity.LEFT | Gravity.TOP, 5, 5, 39, 0));
 
-            final boolean showCompactMode = BuildVars.DEBUG_PRIVATE_VERSION;
-            compactModeCell = new TextCheckCell(context);
-            compactModeCell.setBackground(Theme.getSelectorDrawable(false));
-            compactModeCell.setTextAndCheck(getString(R.string.CompactMode), SharedConfig.compactMode, false);
-            compactModeCell.setOnClickListener(v -> {
-                SharedConfig.toggleCompactMode();
-                Theme.applyChatTheme(false, false);
-                compactModeCell.setChecked(SharedConfig.compactMode);
-                for (ChatMessageCell cell : messagesCell.getCells()) {
-                    cell.getMessageObject().resetLayout();
-                    cell.forceResetMessageObject();
-                    cell.requestLayout();
-                }
-                messagesCell.invalidate();
-                // e.g. the tablet background follows compact mode
-                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.didSetNewWallpapper);
-            });
-            if (showCompactMode) {
-                addView(compactModeCell, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 50, Gravity.LEFT | Gravity.TOP, 0, 48, 0, 0));
-            }
-
             messagesCell = new ThemePreviewMessagesCell(context, parentLayout, 0);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
                 messagesCell.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             }
-            addView(messagesCell, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP, 0, 53 + (showCompactMode ? 50 : 0), 0, 0));
+            addView(messagesCell, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP, 0, 53, 0, 0));
         }
 
         @Override
@@ -409,33 +406,9 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         public boolean performAccessibilityAction(int action, Bundle arguments) {
             return super.performAccessibilityAction(action, arguments) || sizeBar.getSeekBarAccessibilityDelegate().performAccessibilityActionInternal(this, action, arguments);
         }
-
-        private int themedOuterColor;
-
-        @Override
-        public void updateColors() {
-            try {
-                if (sizeBar == null) {
-                    return;
-                }
-                final int color = Theme.getColor(Theme.key_player_progress);
-                if (color != themedOuterColor) {
-                    themedOuterColor = color;
-                    sizeBar.setOuterColor(color);
-                }
-                invalidate();
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-        }
-
-        @Override
-        public void addColorKeys(HashSet<Integer> colors) {
-            colors.add(Theme.key_player_progress);
-        }
     }
 
-    private class BubbleRadiusCell extends FrameLayout implements Theme.Colorable {
+    private class BubbleRadiusCell extends FrameLayout {
 
         private SeekBarView sizeBar;
         private int startRadius = 0;
@@ -505,61 +478,6 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         @Override
         public boolean performAccessibilityAction(int action, Bundle arguments) {
             return super.performAccessibilityAction(action, arguments) || sizeBar.getSeekBarAccessibilityDelegate().performAccessibilityActionInternal(this, action, arguments);
-        }
-
-        private int themedOuterColor;
-
-        @Override
-        public void updateColors() {
-            try {
-                if (sizeBar == null) {
-                    return;
-                }
-                final int color = Theme.getColor(Theme.key_player_progress);
-                if (color != themedOuterColor) {
-                    themedOuterColor = color;
-                    sizeBar.setOuterColor(color);
-                }
-                invalidate();
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-        }
-
-        @Override
-        public void addColorKeys(HashSet<Integer> colors) {
-            colors.add(Theme.key_player_progress);
-        }
-    }
-
-    private static class ThemedBrightnessControlCell extends BrightnessControlCell implements Theme.Colorable {
-
-        private int themedOuterColor;
-
-        public ThemedBrightnessControlCell(Context context, int type) {
-            super(context, type);
-        }
-
-        @Override
-        public void updateColors() {
-            try {
-                if (seekBarView == null) {
-                    return;
-                }
-                final int color = Theme.getColor(Theme.key_player_progress);
-                if (color != themedOuterColor) {
-                    themedOuterColor = color;
-                    seekBarView.setOuterColor(color);
-                    seekBarView.invalidate();
-                }
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-        }
-
-        @Override
-        public void addColorKeys(HashSet<Integer> colors) {
-            colors.add(Theme.key_player_progress);
         }
     }
 
@@ -634,6 +552,10 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
     }
 
     private void updateRows(boolean notify) {
+        if (listView != null && listView.isComputingLayout()) {
+            listView.post(() -> updateRows(notify));
+            return;
+        }
         int oldRowCount = rowCount;
 
         int prevThemeAccentListRow = themeAccentListRow;
@@ -678,7 +600,6 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         pauseOnRecordRow = -1;
         pauseOnMediaRow = -1;
         stickersRow = -1;
-        speechRow = -1;
         stickersInfoRow = -1;
         stickersSectionRow = -1;
         mediaSoundHeaderRow = -1;
@@ -690,6 +611,19 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
 
         textSizeRow = -1;
         backgroundRow = -1;
+        staticWallpaperHeaderRow = -1;
+        staticWallpaperRow = -1;
+        staticWallpaperSectionRow = -1;
+        wallpaperFeaturesHeaderRow = -1;
+        loginWallpaperHeaderRow = -1;
+        loginWallpaperChangeRow = -1;
+        loginWallpaperDeleteRow = -1;
+        globalDynamicWallpaperRow = -1;
+        dynamicVideoWallpaperRow = -1;
+        deleteDynamicVideoWallpaperRow = -1;
+        multiDynamicVideoWallpaperRow = -1;
+        multiDynamicModeRow = -1;
+        multiDynamicViewRow = -1;
         changeUserColor = -1;
         settingsRow = -1;
         directShareRow = -1;
@@ -715,6 +649,8 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         themePreviewRow = -1;
         editThemeRow = -1;
         createNewThemeRow = -1;
+        huanghunDefaultThemeRow = -1;
+        deleteCustomThemesRow = -1;
 
         appIconHeaderRow = -1;
         appIconSelectorRow = -1;
@@ -761,6 +697,8 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 editThemeRow = rowCount++;
             }
             createNewThemeRow = rowCount++;
+            huanghunDefaultThemeRow = rowCount++;
+            deleteCustomThemesRow = rowCount++;
             lastShadowRow = rowCount++;
         } else if (currentType == THEME_TYPE_BASIC) {
             textSizeHeaderRow = rowCount++;
@@ -793,7 +731,6 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
             browserRow = rowCount++;
             liteModeRow = rowCount++;
             stickersRow = rowCount++;
-            if (org.telegram.ui.Dictation.DictationAsr.isSupported()) speechRow = rowCount++; // [DICTATION] only with the server's models
             stickersSectionRow = rowCount++;
 
             mediaSoundHeaderRow = rowCount++;
@@ -809,13 +746,27 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
 
             otherHeaderRow = rowCount++;
             directShareRow = rowCount++;
-            TL_account.contentSettings contentSettings = getMessagesController().getContentSettings();
-            if (contentSettings != null && contentSettings.sensitive_can_change) {
-                sensitiveContentRow = rowCount++;
-            }
+            // Keep this row visible while the official account setting loads; unavailable accounts show it disabled.
+            sensitiveContentRow = rowCount++;
             sendByEnterRow = rowCount++;
             distanceRow = rowCount++;
             otherSectionRow = rowCount++;
+        } else if (currentType == THEME_TYPE_HUANGHUN_WALLPAPER) {
+            staticWallpaperHeaderRow = rowCount++;
+            staticWallpaperRow = rowCount++;
+            staticWallpaperSectionRow = rowCount++;
+            wallpaperFeaturesHeaderRow = rowCount++;
+            globalDynamicWallpaperRow = rowCount++;
+            dynamicVideoWallpaperRow = rowCount++;
+            deleteDynamicVideoWallpaperRow = rowCount++;
+            multiDynamicVideoWallpaperRow = rowCount++;
+            multiDynamicModeRow = rowCount++;
+            multiDynamicViewRow = rowCount++;
+            // Start a separate glass group for the two login-wallpaper actions.
+            lastShadowRow = rowCount++;
+            loginWallpaperHeaderRow = rowCount++;
+            loginWallpaperChangeRow = rowCount++;
+            loginWallpaperDeleteRow = rowCount++;
         } else {
             nightDisabledRow = rowCount++;  // TYPE_THEME_TYPE
             nightScheduledRow = rowCount++; // TYPE_THEME_TYPE
@@ -941,21 +892,257 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         updateMenuItem();
     }
 
+    private static final int REQUEST_DYNAMIC_VIDEO_WALLPAPER = 9924;
+    private static final int REQUEST_MULTI_DYNAMIC_VIDEO_WALLPAPER = 9925;
+    private static final int REQUEST_LOGIN_WALLPAPER = 9926;
+
+    private void chooseMultiDynamicVideoWallpaper() {
+        if (getParentActivity() == null) {
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("video/*");
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(intent, REQUEST_MULTI_DYNAMIC_VIDEO_WALLPAPER);
+        } catch (Throwable e) {
+            FileLog.e(e);
+            showDynamicVideoWallpaperDialog("启动失败", "无法打开视频选择器，请稍后重试。");
+        }
+    }
+
+    private void importMultiDynamicVideos(Intent data) {
+        if (data == null || getParentActivity() == null) {
+            return;
+        }
+        ArrayList<Uri> sources = new ArrayList<>();
+        if (data.getClipData() != null) {
+            for (int i = 0; i < data.getClipData().getItemCount(); i++) {
+                sources.add(data.getClipData().getItemAt(i).getUri());
+            }
+        } else if (data.getData() != null) {
+            sources.add(data.getData());
+        }
+        if (sources.isEmpty()) {
+            return;
+        }
+        AlertDialog progress = new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER);
+        progress.setMessage("正在导入并验证所选视频，请稍候。");
+        progress.setCancelable(false);
+        showDialog(progress);
+        final Context applicationContext = ApplicationLoader.applicationContext;
+        Utilities.globalQueue.postRunnable(() -> {
+            MultiDynamicVideoWallpaperHelper.FetchResult result = MultiDynamicVideoWallpaperHelper.importLocalVideos(applicationContext, currentAccount, sources);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (progress.isShowing()) {
+                    progress.dismiss();
+                }
+                if (result.imported > 0) {
+                    MultiDynamicVideoWallpaperHelper.setEnabled(applicationContext, currentAccount, true);
+                    DynamicVideoWallpaperHelper.clearVideo(applicationContext, currentAccount, 0L);
+                }
+                String message = "已导入 " + result.imported + " 个竖屏视频。";
+                if (result.skippedLandscape > 0) {
+                    message += "\n已跳过 " + result.skippedLandscape + " 个横屏视频。";
+                }
+                if (!result.errors.isEmpty()) {
+                    message += "\n有 " + result.errors.size() + " 个视频无法播放或导入。";
+                }
+                showDynamicVideoWallpaperDialog(result.imported > 0 ? "启动成功" : "未导入视频", message);
+                    if (listAdapter != null) {
+                        listAdapter.notifyItemChanged(multiDynamicVideoWallpaperRow);
+                        listAdapter.notifyItemChanged(multiDynamicViewRow);
+                        listAdapter.notifyItemChanged(dynamicVideoWallpaperRow);
+                        listAdapter.notifyItemChanged(deleteDynamicVideoWallpaperRow);
+                    }
+            });
+        });
+    }
+
+    private void chooseDynamicVideoWallpaper() {
+        if (getParentActivity() == null) {
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("video/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(intent, REQUEST_DYNAMIC_VIDEO_WALLPAPER);
+        } catch (Throwable e) {
+            FileLog.e(e);
+            showDynamicVideoWallpaperDialog("设置失败", "无法打开视频选择器，请稍后重试。");
+        }
+    }
+
+    private void saveDynamicVideoWallpaper(Uri source) {
+        if (source == null || getParentActivity() == null) {
+            showDynamicVideoWallpaperDialog("设置失败", "未读取到所选视频，请重新选择。");
+            return;
+        }
+        AlertDialog progressDialog = new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER);
+        progressDialog.setMessage("正在保存并验证所选视频，请稍候。");
+        progressDialog.setCancelable(false);
+        showDialog(progressDialog);
+        final Context applicationContext = ApplicationLoader.applicationContext;
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                String localPath = DynamicVideoWallpaperHelper.importVideo(applicationContext, source);
+                // dialogId 为 0 表示聊天设置页的全局默认动态背景，所有聊天均可回退使用。
+                DynamicVideoWallpaperHelper.saveVideo(applicationContext, currentAccount, 0L, localPath);
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (progressDialog.isShowing()) {
+                        progressDialog.dismiss();
+                    }
+                    if (listAdapter != null) {
+                        if (dynamicVideoWallpaperRow >= 0) {
+                            listAdapter.notifyItemChanged(dynamicVideoWallpaperRow);
+                        }
+                        if (deleteDynamicVideoWallpaperRow >= 0) {
+                            listAdapter.notifyItemChanged(deleteDynamicVideoWallpaperRow);
+                        }
+                    }
+                    showDynamicVideoWallpaperDialog("设置成功", "动态视频壁纸已保存并启用。返回任意聊天后会立即播放；切换主题不会清除该视频壁纸。");
+                });
+            } catch (Throwable e) {
+                FileLog.e(e);
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (progressDialog.isShowing()) {
+                        progressDialog.dismiss();
+                    }
+                    String message = e.getMessage();
+                    if (TextUtils.isEmpty(message)) {
+                        message = "所选视频无法播放或保存，请更换视频后重试。";
+                    }
+                    showDynamicVideoWallpaperDialog("设置失败", message);
+                });
+            }
+        });
+    }
+
+    private void confirmClearDynamicVideoWallpaper() {
+        if (getParentActivity() == null) {
+            return;
+        }
+        boolean videoEnabled = DynamicVideoWallpaperHelper.getVideoPath(ApplicationLoader.applicationContext, currentAccount, 0L) != null;
+        if (!videoEnabled) {
+            showDynamicVideoWallpaperDialog("无需删除", "当前没有已设置的动态视频壁纸。");
+            return;
+        }
+        showDialog(new AlertDialog.Builder(getParentActivity())
+                .setTitle("删除动态壁纸")
+                .setMessage("确定删除当前动态视频壁纸吗？删除后会立即恢复聊天原有的静态壁纸或默认背景。")
+                .setNegativeButton(getString(R.string.Cancel), null)
+                .setPositiveButton("删除", (dialog, which) -> clearDynamicVideoWallpaper())
+                .create());
+    }
+
+    private void clearDynamicVideoWallpaper() {
+        // dialogId 为 0 的视频是聊天设置页的全局默认动态背景；clearVideo 会同步通知所有聊天释放播放器并回退背景。
+        DynamicVideoWallpaperHelper.clearVideo(ApplicationLoader.applicationContext, currentAccount, 0L);
+        if (listAdapter != null) {
+            if (dynamicVideoWallpaperRow >= 0) {
+                listAdapter.notifyItemChanged(dynamicVideoWallpaperRow);
+            }
+            if (deleteDynamicVideoWallpaperRow >= 0) {
+                listAdapter.notifyItemChanged(deleteDynamicVideoWallpaperRow);
+            }
+        }
+        showDynamicVideoWallpaperDialog("删除成功", "当前动态视频壁纸已删除，聊天将立即恢复静态壁纸或默认背景。");
+    }
+
+    private void showDynamicVideoWallpaperDialog(String title, String message) {
+        if (getParentActivity() == null) {
+            return;
+        }
+        showDialog(new AlertDialog.Builder(getParentActivity())
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton(getString(R.string.OK), null)
+                .create());
+    }
+
+    private void chooseLoginWallpaper() {
+        if (getParentActivity() == null) return;
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(intent, REQUEST_LOGIN_WALLPAPER);
+        } catch (Throwable error) {
+            FileLog.e(error);
+            showDynamicVideoWallpaperDialog("选择失败", "无法打开图片选择器，请稍后重试。");
+        }
+    }
+
+    private void saveLoginWallpaper(Uri source) {
+        if (source == null) return;
+        final Context appContext = ApplicationLoader.applicationContext;
+        Utilities.globalQueue.postRunnable(() -> {
+            boolean saved = LoginWallpaperHelper.save(appContext, source);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (listAdapter != null) {
+                    listAdapter.notifyItemChanged(loginWallpaperChangeRow);
+                    listAdapter.notifyItemChanged(loginWallpaperDeleteRow);
+                }
+                showDynamicVideoWallpaperDialog(saved ? "设置成功" : "设置失败",
+                        saved ? "登录界面壁纸已更新。" : "图片无法读取或文件过大，请选择其他图片。最大支持 50 MB。");
+            });
+        });
+    }
+
+    private void confirmClearLoginWallpaper() {
+        if (!LoginWallpaperHelper.isSet(ApplicationLoader.applicationContext)) return;
+        showDialog(new AlertDialog.Builder(getParentActivity())
+                .setTitle("删除登录壁纸")
+                .setMessage("确定删除自定义图片吗？删除后登录界面将恢复默认壁纸。")
+                .setNegativeButton(getString(R.string.Cancel), null)
+                .setPositiveButton("删除", (dialog, which) -> {
+                    LoginWallpaperHelper.clear(ApplicationLoader.applicationContext);
+                    if (listAdapter != null) {
+                        listAdapter.notifyItemChanged(loginWallpaperChangeRow);
+                        listAdapter.notifyItemChanged(loginWallpaperDeleteRow);
+                    }
+                    showDynamicVideoWallpaperDialog("删除成功", "登录界面壁纸已恢复默认设置。");
+                })
+                .create());
+    }
+
+    @Override
+    public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQUEST_LOGIN_WALLPAPER && resultCode == Activity.RESULT_OK) {
+            saveLoginWallpaper(data == null ? null : data.getData());
+            return;
+        }
+        if (requestCode == REQUEST_DYNAMIC_VIDEO_WALLPAPER && resultCode == Activity.RESULT_OK) {
+            saveDynamicVideoWallpaper(data == null ? null : data.getData());
+            return;
+        }
+        if (requestCode == REQUEST_MULTI_DYNAMIC_VIDEO_WALLPAPER && resultCode == Activity.RESULT_OK) {
+            importMultiDynamicVideos(data);
+            return;
+        }
+        super.onActivityResultFragment(requestCode, resultCode, data);
+    }
+
     @Override
     public boolean onFragmentCreate() {
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.locationPermissionGranted);
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.didSetNewWallpapper);
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.themeListUpdated);
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.themeAccentListUpdated);
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.needShareTheme);
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.needSetDayNightTheme);
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiPreviewThemesChanged);
-        getNotificationCenter().addWeakObserver(this, NotificationCenter.appConfigUpdated);
-        getNotificationCenter().addWeakObserver(this, NotificationCenter.contentSettingsLoaded);
-        getNotificationCenter().addWeakObserver(this, NotificationCenter.themeUploadedToServer);
-        getNotificationCenter().addWeakObserver(this, NotificationCenter.themeUploadError);
-        getNotificationCenter().addWeakObserver(this, NotificationCenter.webBrowserSettingsUpdate);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.locationPermissionGranted);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.didSetNewWallpapper);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.themeListUpdated);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.themeAccentListUpdated);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.emojiLoaded);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.needShareTheme);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.needSetDayNightTheme);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.emojiPreviewThemesChanged);
+        getNotificationCenter().addObserver(this, NotificationCenter.appConfigUpdated);
+        getNotificationCenter().addObserver(this, NotificationCenter.contentSettingsLoaded);
+        getNotificationCenter().addObserver(this, NotificationCenter.themeUploadedToServer);
+        getNotificationCenter().addObserver(this, NotificationCenter.themeUploadError);
+        getNotificationCenter().addObserver(this, NotificationCenter.webBrowserSettingsUpdate);
         if (currentType == THEME_TYPE_BASIC) {
             Theme.loadRemoteThemes(currentAccount, true);
             Theme.checkCurrentRemoteTheme(true);
@@ -987,7 +1174,25 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.locationPermissionGranted) {
             updateSunTime(null, true);
-        } else if (id == NotificationCenter.didSetNewWallpapper || id == NotificationCenter.emojiLoaded) {
+        } else if (id == NotificationCenter.didSetNewWallpapper) {
+            // Preview teardown can publish this event more than once. Keep a covered
+            // page's background untouched during the return transition; onResume
+            // applies the latest cached wallpaper after this page is visible again.
+            boolean wallpaperSurfaceChanged = !isPaused && refreshSettingsGlassWallpaper();
+            if (currentType == THEME_TYPE_BASIC) {
+                if (isPaused) {
+                    wallpaperChangedWhilePaused = true;
+                } else if (wallpaperSurfaceChanged && listAdapter != null && textSizeRow >= 0) {
+                    // The chat preview is the only row in Chat Settings that needs
+                    // repainting for a wallpaper change; invalidating every attached
+                    // row makes the glass sections flash while the wallpaper reloads.
+                    listAdapter.notifyItemChanged(textSizeRow);
+                }
+            } else if (wallpaperSurfaceChanged && listView != null) {
+                listView.invalidateViews();
+            }
+            updateMenuItem();
+        } else if (id == NotificationCenter.emojiLoaded) {
             if (listView != null) {
                 listView.invalidateViews();
             }
@@ -998,7 +1203,10 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
             }
         } else if (id == NotificationCenter.themeAccentListUpdated) {
             if (listAdapter != null && themeAccentListRow != -1) {
-                listAdapter.notifyItemChanged(themeAccentListRow, new Object());
+                try {
+                    listView.stopScroll();
+                    listAdapter.notifyItemChanged(themeAccentListRow, new Object());
+                } catch (Exception ignored) {}
             }
         } else if (id == NotificationCenter.themeListUpdated) {
             updateRows(true);
@@ -1015,7 +1223,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         } else if (id == NotificationCenter.themeUploadError) {
             Theme.ThemeInfo themeInfo = (Theme.ThemeInfo) args[0];
             Theme.ThemeAccent accent = (Theme.ThemeAccent) args[1];
-            if (themeInfo == sharingTheme && accent == sharingAccent && sharingProgressDialog == null) {
+            if (themeInfo == sharingTheme && accent == sharingAccent && sharingProgressDialog != null) {
                 sharingProgressDialog.dismiss();
             }
         } else if (id == NotificationCenter.needShareTheme) {
@@ -1046,20 +1254,15 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
     }
 
     @Override
-    protected boolean useSimpleActionBar() {
-        return true;
-    }
-
-    @Override
     public View createView(Context context) {
-        setHasOwnBackground(true);
         lastIsDarkTheme = !Theme.isCurrentThemeDay();
 
-        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        actionBar.setAllowOverlayTitle(false);
         if (currentType == THEME_TYPE_THEMES_BROWSER) {
-            simpleActionBar.setTitle(getString("BrowseThemes", R.string.BrowseThemes));
-            SimpleActionBarMenu menu = simpleActionBar.createMenu();
-            sunDrawable = new RLottieDrawable(R.raw.sun, dp(28), dp(28), true, null);
+            actionBar.setTitle(getString("BrowseThemes", R.string.BrowseThemes));
+            ActionBarMenu menu = actionBar.createMenu();
+            sunDrawable = new RLottieDrawable(R.raw.sun, "" + R.raw.sun, dp(28), dp(28), true, null);
             if (lastIsDarkTheme) {
                 sunDrawable.setCurrentFrame(sunDrawable.getFramesCount() - 1);
             } else {
@@ -1068,8 +1271,8 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
             sunDrawable.setPlayInDirectionOfCustomEndFrame(true);
             menuItem = menu.addItem(day_night_switch, sunDrawable);
         } else if (currentType == THEME_TYPE_BASIC) {
-            simpleActionBar.setTitle(getString("ChatSettings", R.string.ChatSettings));
-            SimpleActionBarMenu menu = simpleActionBar.createMenu();
+            actionBar.setTitle(getString("ChatSettings", R.string.ChatSettings));
+            ActionBarMenu menu = actionBar.createMenu();
             menuItem = menu.addItem(0, R.drawable.ic_ab_other);
             menuItem.setContentDescription(getString("AccDescrMoreOptions", R.string.AccDescrMoreOptions));
             menuItem.addSubItem(share_theme, R.drawable.msg_share, getString("ShareTheme", R.string.ShareTheme));
@@ -1080,22 +1283,22 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
             if (getMessagesController().getContentSettings() == null) {
                 getMessagesController().getContentSettings(settings -> {
                     if (listView != null && listView.isAttachedToWindow() && listAdapter != null) {
-                        if ((sensitiveContentRow >= 0) == (settings != null && settings.sensitive_can_change)) {
+                        if (sensitiveContentRow >= 0) {
                             listAdapter.notifyItemChanged(sensitiveContentRow);
-                        } else {
-                            updateRows(true);
                         }
                     }
                 });
             }
+        } else if (currentType == THEME_TYPE_HUANGHUN_WALLPAPER) {
+            actionBar.setTitle(getString(R.string.hfd_wallpaper));
         } else {
-            simpleActionBar.setTitle(getString(R.string.AutoNightTheme));
+            actionBar.setTitle(getString(R.string.AutoNightTheme));
         }
         if (parentLayout != null && parentLayout.isRightLayout()) {
-            simpleActionBar.setBackButtonImage(R.drawable.ic_ab_close);
+            actionBar.setBackButtonImage(R.drawable.ic_ab_close);
         }
 
-        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
@@ -1136,6 +1339,8 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                         if (themesHorizontalListCell != null) {
                             Theme.ThemeInfo themeInfo = Theme.getTheme("Blue");
                             Theme.ThemeInfo currentTheme = Theme.getCurrentTheme();
+                            if (themeInfo.themeAccentsMap == null)
+                                themeInfo.themeAccentsMap = new SparseArray<>();
                             Theme.ThemeAccent accent = themeInfo.themeAccentsMap.get(Theme.DEFALT_THEME_ACCENT_ID);
                             if (accent != null) {
                                 Theme.OverrideWallpaperInfo info = new Theme.OverrideWallpaperInfo();
@@ -1151,7 +1356,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                                 themesHorizontalListCell.selectTheme(themeInfo);
                                 themesHorizontalListCell.smoothScrollToPosition(0);
                             } else if (themeInfo.currentAccentId != Theme.DEFALT_THEME_ACCENT_ID) {
-                                Theme.switchThemeWithReveal(currentTheme, currentType == THEME_TYPE_NIGHT, Theme.DEFALT_THEME_ACCENT_ID, null);
+                                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needSetDayNightTheme, currentTheme, currentType == THEME_TYPE_NIGHT, null, Theme.DEFALT_THEME_ACCENT_ID);
                                 listAdapter.notifyItemChanged(themeAccentListRow);
                             } else {
                                 Theme.reloadWallpaper(true);
@@ -1163,7 +1368,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                     showDialog(alertDialog);
                     TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
                     if (button != null) {
-                        ThemeBind.textColor(button, Theme.key_text_RedBold);
+                        button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
                     }
                 } else if (id == day_night_switch) {
                     SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
@@ -1206,19 +1411,77 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
 
         listAdapter = new ListAdapter(context);
 
-        FrameLayout frameLayout = new FrameLayout(context);
+        FrameLayout frameLayout;
+        if (currentType == THEME_TYPE_HUANGHUN_WALLPAPER) {
+            // The wallpaper root owns the full surface. Keeping the ActionBar and
+            // list in the same transparent hierarchy prevents the old page from
+            // showing through and removes the black shadow seam at the top.
+            HuanghunWallpaperLayout wallpaperLayout = new HuanghunWallpaperLayout(context, currentAccount);
+            // Keep the original ActionBarLayout geometry so wallpaper list content
+            // remains below the toolbar instead of shifting up into it.
+            frameLayout = wallpaperLayout;
+            actionBar.setDrawBlurBackground(wallpaperLayout);
+            actionBar.setBackgroundColor(0x20FFFFFF);
+            actionBar.setCastShadows(false);
+            actionBar.setItemsColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText), false);
+            actionBar.setTitleColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        } else {
+            frameLayout = new FrameLayout(context);
+            frameLayout.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+        }
         fragmentView = frameLayout;
 
         listView = new RecyclerListView(context);
-        listView.setSections();
-        listView.setSectionsDrawBackground(true);
+        if (currentType == THEME_TYPE_HUANGHUN_WALLPAPER) {
+            listView.setBackgroundColor(Color.TRANSPARENT);
+            final Paint glassPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            listView.setSections(
+                    view -> view.getParent() == listView && !(view instanceof ShadowSectionCell),
+                    dp(12),
+                    18,
+                    (canvas, rect, topRadius, bottomRadius, alpha) -> {
+                        glassPaint.setColor(Theme.isCurrentThemeDark() ? Color.BLACK : Color.WHITE);
+                        glassPaint.setAlpha(Math.round((Theme.isCurrentThemeDark() ? 0x32 : 0x2A) * alpha));
+                        float radius = Math.max(topRadius, bottomRadius);
+                        canvas.drawRoundRect(rect, radius, radius, glassPaint);
+                    },
+                    false
+            );
+        } else {
+            listView.setSections();
+        }
         listView.setLayoutManager(layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         listView.setVerticalScrollBarEnabled(false);
         listView.setAdapter(listAdapter);
         ((DefaultItemAnimator) listView.getItemAnimator()).setDelayAnimations(false);
         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        if (currentType != THEME_TYPE_HUANGHUN_WALLPAPER) {
+            actionBar.setAdaptiveBackground(listView, false, -1, -1);
+        } else {
+            // The root now starts at the top of the window, so keep the first row
+            // below the translucent ActionBar while rows scroll underneath it.
+            actionBar.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> updateWallpaperListInsets());
+            updateWallpaperListInsets();
+        }
         listView.setOnItemClickListener((view, position, x, y) -> {
-            if (position == enableAnimationsRow) {
+            if (position == loginWallpaperChangeRow) {
+                chooseLoginWallpaper();
+            } else if (position == loginWallpaperDeleteRow) {
+                confirmClearLoginWallpaper();
+            } else if (position == globalDynamicWallpaperRow) {
+                boolean enabled = DynamicVideoWallpaperHelper.isGlobalSharingEnabled(ApplicationLoader.applicationContext);
+                DynamicVideoWallpaperHelper.setGlobalSharingEnabled(ApplicationLoader.applicationContext, currentAccount, !enabled);
+                if (view instanceof TextCheckCell) {
+                    ((TextCheckCell) view).setChecked(!enabled);
+                }
+                if (listAdapter != null) {
+                    listAdapter.notifyItemChanged(dynamicVideoWallpaperRow);
+                    listAdapter.notifyItemChanged(deleteDynamicVideoWallpaperRow);
+                    listAdapter.notifyItemChanged(multiDynamicVideoWallpaperRow);
+                    listAdapter.notifyItemChanged(multiDynamicModeRow);
+                    listAdapter.notifyItemChanged(multiDynamicViewRow);
+                }
+            } else if (position == enableAnimationsRow) {
                 SharedPreferences preferences = MessagesController.getGlobalMainSettings();
                 boolean animations = preferences.getBoolean("view_animations", true);
                 SharedPreferences.Editor editor = preferences.edit();
@@ -1228,8 +1491,38 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 if (view instanceof TextCheckCell) {
                     ((TextCheckCell) view).setChecked(!animations);
                 }
-            } else if (position == backgroundRow) {
+            } else if (position == backgroundRow || position == staticWallpaperRow) {
+                wallpaperPickerOpened = currentType == THEME_TYPE_BASIC;
                 presentFragment(new WallpapersListActivity(WallpapersListActivity.TYPE_ALL));
+            } else if (position == dynamicVideoWallpaperRow) {
+                chooseDynamicVideoWallpaper();
+            } else if (position == deleteDynamicVideoWallpaperRow) {
+                confirmClearDynamicVideoWallpaper();
+            } else if (position == multiDynamicVideoWallpaperRow) {
+                Context applicationContext = ApplicationLoader.applicationContext;
+                int videoCount = MultiDynamicVideoWallpaperHelper.getVideoCount(applicationContext, currentAccount);
+                if (videoCount == 0) {
+                    chooseMultiDynamicVideoWallpaper();
+                } else if (MultiDynamicVideoWallpaperHelper.isEnabled(applicationContext, currentAccount)) {
+                    MultiDynamicVideoWallpaperHelper.setEnabled(applicationContext, currentAccount, false);
+                    if (listAdapter != null) {
+                        listAdapter.notifyItemChanged(multiDynamicVideoWallpaperRow);
+                    }
+                } else {
+                    MultiDynamicVideoWallpaperHelper.setEnabled(applicationContext, currentAccount, true);
+                    DynamicVideoWallpaperHelper.clearVideo(applicationContext, currentAccount, 0L);
+                    if (listAdapter != null) {
+                        listAdapter.notifyItemChanged(dynamicVideoWallpaperRow);
+                        listAdapter.notifyItemChanged(deleteDynamicVideoWallpaperRow);
+                        listAdapter.notifyItemChanged(multiDynamicVideoWallpaperRow);
+                    }
+                }
+            } else if (position == multiDynamicModeRow) {
+                int nextMode = MultiDynamicVideoWallpaperHelper.getMode(ApplicationLoader.applicationContext, currentAccount) == MultiDynamicVideoWallpaperHelper.MODE_ORDER ? MultiDynamicVideoWallpaperHelper.MODE_RANDOM : MultiDynamicVideoWallpaperHelper.MODE_ORDER;
+                MultiDynamicVideoWallpaperHelper.setMode(ApplicationLoader.applicationContext, currentAccount, nextMode);
+                if (listAdapter != null) listAdapter.notifyItemChanged(multiDynamicModeRow);
+            } else if (position == multiDynamicViewRow) {
+                presentFragment(new HuanghunVideoLibraryActivity(false, true));
             } else if (position == changeUserColor) {
                 presentFragment(new PeerColorActivity(0).setOnApplied(this));
             } else if (position == sendByEnterRow) {
@@ -1296,7 +1589,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                     cell.setPadding(dp(4), 0, dp(4), 0);
                     cell.setCheckColor(Theme.getColor(Theme.key_radioBackground), Theme.getColor(Theme.key_dialogRadioBackgroundChecked));
                     cell.setTextAndValue(items[index], index == SharedConfig.distanceSystemType);
-                    ThemeBind.selectorBackground(cell, Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ALL), null, ThemeBind.of(Theme.key_listSelector));
+                    cell.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ALL));
                     linearLayout.addView(cell);
                     cell.setOnClickListener(v -> {
                         SharedConfig.setDistanceSystemType(index);
@@ -1337,7 +1630,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                     cell.setPadding(dp(4), 0, dp(4), 0);
                     cell.setCheckColor(Theme.getColor(Theme.key_radioBackground), Theme.getColor(Theme.key_dialogRadioBackgroundChecked));
                     cell.setTextAndValue(items[index], index == SharedConfig.searchEngineType);
-                    ThemeBind.selectorBackground(cell, Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ALL), null, ThemeBind.of(Theme.key_listSelector));
+                    cell.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ALL));
                     linearLayout.addView(cell);
                     cell.setOnClickListener(v -> {
                         SharedConfig.setSearchEngineType(index);
@@ -1370,7 +1663,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 cell.setPadding(dp(4), 0, dp(4), 0);
                 cell.setCheckColor(Theme.getColor(Theme.key_radioBackground), Theme.getColor(Theme.key_dialogRadioBackgroundChecked));
                 cell.setTextAndValue(getString(R.string.MicrophoneForVoiceMessagesBuiltIn), !SharedConfig.recordViaSco);
-                ThemeBind.selectorBackground(cell, Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ALL), null, ThemeBind.of(Theme.key_listSelector));
+                cell.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ALL));
                 linearLayout.addView(cell);
                 cell.setOnClickListener(v -> {
                     SharedConfig.recordViaSco = false;
@@ -1388,7 +1681,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 cell.setPadding(dp(4), 0, dp(4), 0);
                 cell.setCheckColor(Theme.getColor(Theme.key_radioBackground), Theme.getColor(Theme.key_dialogRadioBackgroundChecked));
                 cell.setTextAndText2AndValue(getString(R.string.MicrophoneForVoiceMessagesScoIfConnected), getString(R.string.MicrophoneForVoiceMessagesScoHint), SharedConfig.recordViaSco);
-                ThemeBind.selectorBackground(cell, Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ALL), null, ThemeBind.of(Theme.key_listSelector));
+                cell.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ALL));
                 linearLayout.addView(cell);
                 cell.setOnClickListener(v -> {
                     PermissionRequest.ensurePermission(R.raw.permission_request_microphone, R.string.PermissionNoBluetoothWithHint, Manifest.permission.BLUETOOTH_CONNECT, granted -> {
@@ -1597,12 +1890,14 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 updateSunTime(null, true);
             } else if (position == createNewThemeRow) {
                 createNewTheme();
+            } else if (position == huanghunDefaultThemeRow) {
+                restoreHuanghunDefaultTheme();
+            } else if (position == deleteCustomThemesRow) {
+                confirmDeleteCustomThemes();
             } else if (position == editThemeRow) {
                 editTheme();
             } else if (position == stickersRow) {
                 presentFragment(new StickersActivity(MediaDataController.TYPE_IMAGE, null));
-            } else if (position == speechRow) {
-                presentFragment(new SpeechSettingsActivity());
             } else if (position == liteModeRow) {
                 presentFragment(new LiteModeSettingsActivity());
             }
@@ -1629,13 +1924,35 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
     }
 
     @Override
-    protected RecyclerListView getListViewForSimpleGlass() {
-        return listView;
+    public boolean isSupportEdgeToEdge() {
+        return true;
     }
 
     @Override
-    public boolean isSupportEdgeToEdge() {
-        return true;
+    public void onInsets(int left, int top, int right, int bottom) {
+        if (currentType == THEME_TYPE_HUANGHUN_WALLPAPER) {
+            updateWallpaperListInsets();
+        }
+        int topPadding = currentType == THEME_TYPE_HUANGHUN_WALLPAPER ? listView.getPaddingTop() : 0;
+        listView.setPadding(0, topPadding, 0, bottom);
+        listView.setClipToPadding(false);
+    }
+    /** Keep the wallpaper list below the translucent ActionBar now that its root fills the window. */
+    private void updateWallpaperListInsets() {
+        if (listView == null || actionBar == null) {
+            return;
+        }
+        int topInset = actionBar.getMeasuredHeight();
+        if (!actionBar.getOccupyStatusBar()) {
+            topInset += AndroidUtilities.statusBarHeight;
+        }
+        if (topInset <= 0) {
+            topInset = ActionBar.getCurrentActionBarHeight() + AndroidUtilities.statusBarHeight;
+        }
+        if (listView.getPaddingTop() != topInset) {
+            listView.setPadding(0, topInset, 0, listView.getPaddingBottom());
+            listView.setClipToPadding(false);
+        }
     }
 
     private void editTheme() {
@@ -1656,11 +1973,94 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         showDialog(builder.create());
     }
 
+    private void restoreHuanghunDefaultTheme() {
+        Theme.ThemeInfo defaultTheme = Theme.getDefaultTheme();
+        if (defaultTheme == null) {
+            return;
+        }
+        requestThemeRestart(defaultTheme, Theme.DEFALT_THEME_ACCENT_ID, false);
+    }
+
+    /**
+     * 主题资源会涉及大量页面 Drawable、缓存和动画。为避免在当前 Activity 中热替换时出现崩溃，
+     * 仅保存下次启动所需的选择，并让用户决定是否立即重启。
+     */
+    public void requestThemeRestart(Theme.ThemeInfo themeInfo, int accentId, boolean nightTheme) {
+        if (themeInfo == null || getParentActivity() == null) {
+            return;
+        }
+        if (accentId >= 0) {
+            themeInfo.setCurrentAccentId(accentId);
+        }
+        SharedPreferences.Editor editor = ApplicationLoader.applicationContext
+                .getSharedPreferences("themeconfig", Activity.MODE_PRIVATE).edit();
+        editor.putString(nightTheme || themeInfo.isDark() ? "lastDarkTheme" : "lastDayTheme", themeInfo.getKey());
+        editor.apply();
+        EmojiThemes.saveCustomTheme(themeInfo, accentId >= 0 ? accentId : themeInfo.currentAccentId);
+        if (!nightTheme && themeInfo == Theme.getDefaultTheme()) {
+            Theme.selectedAutoNightType = Theme.AUTO_NIGHT_TYPE_NONE;
+        }
+
+        AlertDialog dialog = new AlertDialog.Builder(getParentActivity())
+                .setTitle("主题已保存")
+                .setMessage("为避免切换主题时出现闪退，主题将在重新启动后加载。是否立即重启客户端？")
+                .setNegativeButton("稍后重启", null)
+                .setPositiveButton("立即重启", (d, which) -> restartApplication())
+                .create();
+        showDialog(dialog);
+    }
+
+    private void confirmDeleteCustomThemes() {
+        if (getParentActivity() == null) {
+            return;
+        }
+        AlertDialog dialog = new AlertDialog.Builder(getParentActivity())
+                .setTitle("删除自定义主题")
+                .setMessage("将删除所有用户创建、导入或保存的自定义主题，并恢复黄昏定制版官方默认主题。此操作不可撤销。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确认删除", (d, which) -> {
+                    int deleted = Theme.deleteAllCustomThemesForRestart();
+                    AlertDialog restartDialog = new AlertDialog.Builder(getParentActivity())
+                            .setTitle("已恢复默认主题")
+                            .setMessage("已清理 " + deleted + " 个自定义主题。为稳定加载官方默认主题，请重启客户端。")
+                            .setNegativeButton("稍后重启", null)
+                            .setPositiveButton("立即重启", (dialogInterface, button) -> restartApplication())
+                            .create();
+                    showDialog(restartDialog);
+                })
+                .create();
+        showDialog(dialog);
+    }
+
+    private void restartApplication() {
+        Activity activity = getParentActivity();
+        if (activity == null) {
+            return;
+        }
+        Intent launchIntent = activity.getPackageManager().getLaunchIntentForPackage(activity.getPackageName());
+        if (launchIntent == null) {
+            return;
+        }
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        activity.startActivity(launchIntent);
+        activity.finishAffinity();
+        AndroidUtilities.runOnUIThread(() -> android.os.Process.killProcess(android.os.Process.myPid()), 250L);
+    }
+
     @Override
     public void onResume() {
         super.onResume();
         if (listAdapter != null) {
-            updateRows(true);
+            if (currentType == THEME_TYPE_BASIC && (wallpaperPickerOpened || wallpaperChangedWhilePaused)) {
+                wallpaperPickerOpened = false;
+                boolean refreshWallpaperPreview = wallpaperChangedWhilePaused;
+                wallpaperChangedWhilePaused = false;
+                if (refreshWallpaperPreview && textSizeRow >= 0) {
+                    listAdapter.notifyItemChanged(textSizeRow);
+                }
+            } else {
+                updateRows(true);
+            }
         }
     }
 
@@ -1674,9 +2074,9 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
 
     public static void verifyAge(Context context, int currentAccount, Utilities.Callback<Boolean> done, Theme.ResourcesProvider resourcesProvider) {
         final MessagesController messagesController = MessagesController.getInstance(currentAccount);
-        final String username = messagesController.config.verifyAgeBotUsername.get();
-        final String country = messagesController.config.verifyAgeCountry.get();
-        final int minAge = messagesController.config.verifyAgeMin.get();
+        final String username = messagesController.verifyAgeBotUsername;
+        final String country = messagesController.verifyAgeCountry;
+        final int minAge = messagesController.verifyAgeMin;
         if (TextUtils.isEmpty(username) || !messagesController.config.needAgeVideoVerification.get()) {
             done.run(true);
             return;
@@ -1693,7 +2093,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         b.setCustomView(layout);
 
         FrameLayout topView = new FrameLayout(context);
-        ThemeBind.fillBackground(topView, Theme.createCircleDrawable(dp(80), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider)), ThemeBind.of(Theme.key_featuredStickers_addButton), resourcesProvider);
+        topView.setBackground(Theme.createCircleDrawable(dp(80), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider)));
         ImageView imageView = new ImageView(context);
         imageView.setScaleType(ImageView.ScaleType.CENTER);
         imageView.setImageResource(R.drawable.filled_verify_age);
@@ -1817,7 +2217,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 LocationManager lm = (LocationManager) ApplicationLoader.applicationContext.getSystemService(Context.LOCATION_SERVICE);
                 if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                     AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-                    builder.setTopAnimation(R.raw.permission_request_location, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground)); builder.setTopBackgroundColorKey(Theme.key_dialogTopBackground, null);
+                    builder.setTopAnimation(R.raw.permission_request_location, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground));
                     builder.setMessage(getString("GpsDisabledAlertText", R.string.GpsDisabledAlertText));
                     builder.setPositiveButton(getString("ConnectingToProxyEnable", R.string.ConnectingToProxyEnable), (dialog, id) -> {
                         if (getParentActivity() == null) {
@@ -2329,7 +2729,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                     showDialog(alertDialog);
                     TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
                     if (button != null) {
-                        ThemeBind.textColor(button, Theme.key_text_RedBold);
+                        button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
                     }
                 }
             });
@@ -2361,7 +2761,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                     view = new HeaderCell(mContext);
                     break;
                 case TYPE_BRIGHTNESS:
-                    view = new ThemedBrightnessControlCell(mContext, BrightnessControlCell.TYPE_DEFAULT) {
+                    view = new BrightnessControlCell(mContext, BrightnessControlCell.TYPE_DEFAULT) {
                         @Override
                         protected void didChangedValue(float value) {
                             int oldValue = (int) (Theme.autoNightBrighnessThreshold * 100);
@@ -2440,8 +2840,12 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                         } else {
                             Theme.ThemeAccent accent = accentsAdapter.themeAccents.get(position);
 
+                            if (!TextUtils.isEmpty(accent.patternSlug) && accent.id != Theme.DEFALT_THEME_ACCENT_ID) {
+                                Theme.PatternsLoader.createLoader(false);
+                            }
+
                             if (currentTheme.currentAccentId != accent.id) {
-                                Theme.switchThemeWithReveal(currentTheme, currentType == THEME_TYPE_NIGHT, accent.id, view1);
+                                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needSetDayNightTheme, currentTheme, currentType == THEME_TYPE_NIGHT, null, accent.id);
                                 EmojiThemes.saveCustomTheme(currentTheme, accent.id);
                                 Theme.turnOffAutoNight(ThemeActivity.this);
                             } else {
@@ -2511,7 +2915,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                                     builder1.setPositiveButton(getString("Delete", R.string.Delete), (dialogInterface, i) -> {
                                         if (Theme.deleteThemeAccent(accentsAdapter.currentTheme, accent, true)) {
                                             Theme.refreshThemeColors();
-                                            Theme.switchThemeWithReveal(Theme.getActiveTheme(), currentType == THEME_TYPE_NIGHT, -1, null);
+                                            NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needSetDayNightTheme, Theme.getActiveTheme(), currentType == THEME_TYPE_NIGHT, null, -1);
                                         }
                                     });
                                     builder1.setNegativeButton(getString("Cancel", R.string.Cancel), null);
@@ -2519,7 +2923,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                                     showDialog(alertDialog);
                                     TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
                                     if (button != null) {
-                                        ThemeBind.textColor(button, Theme.key_text_RedBold);
+                                        button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
                                     }
                                 }
                             });
@@ -2576,11 +2980,17 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                     view = new PeerColorActivity.ChangeNameColorCell(currentAccount, 0, mContext, getResourceProvider());
                     break;
             }
+            if (currentType == THEME_TYPE_HUANGHUN_WALLPAPER) {
+                view.setBackgroundColor(Color.TRANSPARENT);
+            }
             return new RecyclerListView.Holder(view);
         }
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+            if (currentType == THEME_TYPE_HUANGHUN_WALLPAPER) {
+                holder.itemView.setBackgroundColor(Color.TRANSPARENT);
+            }
             switch (holder.getItemViewType()) {
                 case TYPE_TEXT_SETTING: {
                     TextSettingsCell cell = (TextSettingsCell) holder.itemView;
@@ -2698,6 +3108,12 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                         headerCell.setText(getString("OtherSettings", R.string.OtherSettings));
                     } else if (position == mediaSoundHeaderRow) {
                         headerCell.setText(getString("MediaAndSoundSettings", R.string.MediaAndSoundSettings));
+                    } else if (position == staticWallpaperHeaderRow) {
+                        headerCell.setText(getString(R.string.hfd_static_wallpaper));
+                    } else if (position == wallpaperFeaturesHeaderRow) {
+                        headerCell.setText(getString(R.string.hfd_dynamic_wallpaper));
+                    } else if (position == loginWallpaperHeaderRow) {
+                        headerCell.setText("登录壁纸更换");
                     }
                     break;
                 }
@@ -2708,7 +3124,9 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 }
                 case TYPE_TEXT_CHECK: {
                     TextCheckCell textCheckCell = (TextCheckCell) holder.itemView;
-                    if (position == scheduleLocationRow) {
+                    if (position == globalDynamicWallpaperRow) {
+                        textCheckCell.setTextAndValueAndCheck("全设备共用", "应用到当前客户端中的所有账号", DynamicVideoWallpaperHelper.isGlobalSharingEnabled(ApplicationLoader.applicationContext), true, true);
+                    } else if (position == scheduleLocationRow) {
                         textCheckCell.setTextAndCheck(getString("AutoNightLocation", R.string.AutoNightLocation), Theme.autoNightScheduleByLocation, true);
                     } else if (position == enableAnimationsRow) {
                         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
@@ -2729,7 +3147,9 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                     } else if (position == directShareRow) {
                         textCheckCell.setTextAndValueAndCheck(getString("DirectShare", R.string.DirectShare), getString("DirectShareInfo", R.string.DirectShareInfo), SharedConfig.directShare, false, true);
                     } else if (position == sensitiveContentRow) {
+                        TL_account.contentSettings contentSettings = getMessagesController().getContentSettings();
                         textCheckCell.setTextAndValueAndCheck(getString(R.string.ShowSensitiveContent), getString(R.string.ShowSensitiveContentInfo), getMessagesController().showSensitiveContent(), true, true);
+                        textCheckCell.setEnabled(contentSettings == null || contentSettings.sensitive_can_change, null);
                     } else if (position == chatBlurRow) {
                         textCheckCell.setTextAndCheck(getString("BlurInChat", R.string.BlurInChat), SharedConfig.chatBlurEnabled(), true);
                     }
@@ -2780,10 +3200,44 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 case TYPE_TEXT_PREFERENCE: {
                     TextCell cell = (TextCell) holder.itemView;
                     cell.heightDp = 48;
-                    if (position == backgroundRow) {
+                    if (position == backgroundRow || position == staticWallpaperRow) {
                         cell.setSubtitle(null);
                         cell.setColors(Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText4);
-                        cell.setTextAndIcon(getString(R.string.ChangeChatBackground), R.drawable.msg_background, changeUserColor >= 0);
+                        cell.setTextAndIcon(getString(R.string.ChangeChatBackground), R.drawable.msg_background, position == backgroundRow && dynamicVideoWallpaperRow >= 0);
+                    } else if (position == loginWallpaperChangeRow) {
+                        cell.setSubtitle(null);
+                        cell.setColors(Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText4);
+                        cell.setTextAndValueAndIcon("更换设置壁纸", LoginWallpaperHelper.isSet(ApplicationLoader.applicationContext) ? "已设置" : "未设置", R.drawable.msg_background, true);
+                    } else if (position == loginWallpaperDeleteRow) {
+                        cell.setSubtitle(null);
+                        cell.setColors(Theme.key_text_RedBold, Theme.key_text_RedRegular);
+                        cell.setTextAndValueAndIcon("删除壁纸", LoginWallpaperHelper.isSet(ApplicationLoader.applicationContext) ? "恢复默认" : "未设置", R.drawable.msg_delete, globalDynamicWallpaperRow >= 0);
+                    } else if (position == dynamicVideoWallpaperRow) {
+                        cell.setSubtitle(null);
+                        cell.setColors(Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText4);
+                        boolean videoEnabled = DynamicVideoWallpaperHelper.getVideoPath(ApplicationLoader.applicationContext, currentAccount, 0L) != null;
+                        cell.setTextAndValueAndIcon("设置动态壁纸", videoEnabled ? "已启用" : "从相册选择视频", R.drawable.msg_background, deleteDynamicVideoWallpaperRow >= 0);
+                    } else if (position == deleteDynamicVideoWallpaperRow) {
+                        cell.setSubtitle(null);
+                        cell.setColors(Theme.key_text_RedBold, Theme.key_text_RedRegular);
+                        boolean videoEnabled = DynamicVideoWallpaperHelper.getVideoPath(ApplicationLoader.applicationContext, currentAccount, 0L) != null;
+                        cell.setTextAndValueAndIcon("删除动态壁纸", videoEnabled ? "删除当前视频" : "未设置", R.drawable.msg_delete, multiDynamicVideoWallpaperRow >= 0);
+                    } else if (position == multiDynamicVideoWallpaperRow) {
+                        cell.setSubtitle(null);
+                        cell.setColors(Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText4);
+                        boolean enabled = MultiDynamicVideoWallpaperHelper.isEnabled(ApplicationLoader.applicationContext, currentAccount);
+                        int count = MultiDynamicVideoWallpaperHelper.getVideoCount(ApplicationLoader.applicationContext, currentAccount);
+                        cell.setTextAndValueAndIcon(enabled ? "关闭多轮循环动态壁纸" : "启动多轮循环动态壁纸", enabled ? ("已启用 · " + count + " 个") : (count == 0 ? "点击选择视频" : (count + " 个视频")), R.drawable.msg_background, multiDynamicModeRow >= 0);
+                    } else if (position == multiDynamicModeRow) {
+                        cell.setSubtitle(null);
+                        cell.setColors(Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText4);
+                        String mode = MultiDynamicVideoWallpaperHelper.getMode(ApplicationLoader.applicationContext, currentAccount) == MultiDynamicVideoWallpaperHelper.MODE_RANDOM ? "随机播放" : "顺序播放";
+                        cell.setTextAndValueAndIcon("当前播放模式", mode, R.drawable.msg_background, multiDynamicViewRow >= 0);
+                    } else if (position == multiDynamicViewRow) {
+                        cell.setSubtitle(null);
+                        cell.setColors(Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText4);
+                        int count = MultiDynamicVideoWallpaperHelper.getVideoCount(ApplicationLoader.applicationContext, currentAccount);
+                        cell.setTextAndValueAndIcon("查看内置视频", count == 0 ? "暂无视频" : (count + " 个视频 · 可播放"), R.drawable.msg_background, changeUserColor >= 0);
                     } else if (position == editThemeRow) {
                         cell.setSubtitle(null);
                         cell.setColors(Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText4);
@@ -2791,7 +3245,15 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                     } else if (position == createNewThemeRow) {
                         cell.setSubtitle(null);
                         cell.setColors(Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText4);
-                        cell.setTextAndIcon(getString(R.string.CreateNewTheme), R.drawable.msg_colors, false);
+                        cell.setTextAndIcon(getString(R.string.CreateNewTheme), R.drawable.msg_colors, true);
+                    } else if (position == huanghunDefaultThemeRow) {
+                        cell.setSubtitle(null);
+                        cell.setColors(Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText4);
+                        cell.setTextAndIcon("默认主题", R.drawable.msg_theme, true);
+                    } else if (position == deleteCustomThemesRow) {
+                        cell.setSubtitle(null);
+                        cell.setColors(Theme.key_text_RedBold, Theme.key_text_RedRegular);
+                        cell.setTextAndIcon("删除自定义主题", R.drawable.msg_delete, false);
                     } else if (position == liteModeRow) {
                         cell.setColors(Theme.key_dialogIcon, Theme.key_windowBackgroundWhiteBlackText);
                         cell.setTextAndIcon(getString(R.string.LiteMode), R.drawable.msg2_animations, true);
@@ -2801,16 +3263,8 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                         cell.imageLeft = 20;
                     } else if (position == stickersRow) {
                         cell.setColors(Theme.key_dialogIcon, Theme.key_windowBackgroundWhiteBlackText);
-                        cell.setTextAndIcon(getString(R.string.StickersName), R.drawable.msg2_sticker, true);
+                        cell.setTextAndIcon(getString(R.string.StickersName), R.drawable.msg2_sticker, false);
                         cell.setSubtitle(getString(R.string.StickersNameInfo2));
-                        cell.offsetFromImage = 64;
-                        cell.heightDp = 60;
-                        cell.imageLeft = 20;
-                    } else if (position == speechRow) {
-                        cell.setColors(Theme.key_dialogIcon, Theme.key_windowBackgroundWhiteBlackText);
-                        // [SPEECH-SETTINGS-ROW] user 11-27: the row is named as its page (Transcription); its second line says what is inside
-                        cell.setTextAndIcon(LocaleController.getString(R.string.SpeechToTextPageTitle), R.drawable.msg2_speech, false);
-                        cell.setSubtitle(LocaleController.getString(R.string.SpeechToTextDictationRowSubtitle));
                         cell.offsetFromImage = 64;
                         cell.heightDp = 60;
                         cell.imageLeft = 20;
@@ -2825,9 +3279,9 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 case TYPE_SAVE_TO_GALLERY: {
                     RadioButtonCell radioCell = (RadioButtonCell) holder.itemView;
                     if (position == saveToGalleryOption1Row) {
-                        radioCell.setTextAndValue("save media only from peer chats", "",true, false);
+                        radioCell.setTextAndValueAndCheck("save media only from peer chats", "",true, false);
                     } else {
-                        radioCell.setTextAndValue("save media from all chats", "",true, false);
+                        radioCell.setTextAndValueAndCheck("save media from all chats", "",true, false);
                     }
 
                     break;
@@ -2858,7 +3312,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 return TYPE_TEXT_INFO_PRIVACY;
             } else if (position == themeInfoRow || position == nightTypeInfoRow || position == scheduleFromToInfoRow ||
                     position == settings2Row || position == newThemeInfoRow || position == chatListInfoRow || position == bubbleRadiusInfoRow ||
-                    position == saveToGallerySectionRow || position == appIconShadowRow || position == lastShadowRow || position == stickersSectionRow ||
+                    position == saveToGallerySectionRow || position == appIconShadowRow || position == staticWallpaperSectionRow || position == lastShadowRow || position == stickersSectionRow ||
                     position == mediaSoundSectionRow || position == otherSectionRow) {
                 return TYPE_SHADOW;
             } else if (position == nightDisabledRow || position == nightScheduledRow || position == nightAutomaticRow || position == nightSystemDefaultRow) {
@@ -2867,11 +3321,11 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                     position == settingsRow || position == themeHeaderRow || position == textSizeHeaderRow ||
                     position == chatListHeaderRow || position == bubbleRadiusHeaderRow || position == swipeGestureHeaderRow ||
                     position == selectThemeHeaderRow || position == appIconHeaderRow || position == mediaSoundHeaderRow ||
-                    position == otherHeaderRow) {
+                    position == otherHeaderRow || position == staticWallpaperHeaderRow || position == wallpaperFeaturesHeaderRow || position == loginWallpaperHeaderRow) {
                 return TYPE_HEADER;
             } else if (position == automaticBrightnessRow) {
                 return TYPE_BRIGHTNESS;
-            } else if (position == scheduleLocationRow || position == sendByEnterRow ||
+            } else if (position == globalDynamicWallpaperRow || position == scheduleLocationRow || position == sendByEnterRow ||
                     position == raiseToSpeakRow || position == raiseToListenRow || position == pauseOnRecordRow ||
                     position == directShareRow || position == chatBlurRow || position == pauseOnMediaRow || position == nextMediaTapRow || position == sensitiveContentRow) {
                 return TYPE_TEXT_CHECK;
@@ -2887,8 +3341,8 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 return TYPE_THEME_ACCENT_LIST;
             } else if (position == bubbleRadiusRow) {
                 return TYPE_BUBBLE_RADIUS;
-            } else if (position == backgroundRow || position == editThemeRow || position == createNewThemeRow ||
-                        position == liteModeRow || position == stickersRow || position == speechRow) {
+            } else if (position == backgroundRow || position == staticWallpaperRow || position == loginWallpaperChangeRow || position == loginWallpaperDeleteRow || position == dynamicVideoWallpaperRow || position == deleteDynamicVideoWallpaperRow || position == multiDynamicVideoWallpaperRow || position == multiDynamicModeRow || position == multiDynamicViewRow || position == editThemeRow || position == createNewThemeRow ||
+                        position == huanghunDefaultThemeRow || position == deleteCustomThemesRow || position == liteModeRow || position == stickersRow) {
                 return TYPE_TEXT_PREFERENCE;
             } else if (position == swipeGestureRow) {
                 return TYPE_SWIPE_GESTURE;
@@ -2918,30 +3372,74 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{TextSettingsCell.class, TextCheckCell.class, HeaderCell.class, BrightnessControlCell.class, ThemeTypeCell.class, TextSizeCell.class, BubbleRadiusCell.class, ChatListCell.class, NotificationsCheckCell.class, ThemesHorizontalListCell.class, TintRecyclerListView.class, TextCell.class, PeerColorActivity.ChangeNameColorCell.class, SwipeGestureSettingsView.class, DefaultThemesPreviewCell.class, AppIconsSelectorCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
+        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundGray));
 
+//        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SUBMENUBACKGROUND, null, null, null, null, Theme.key_actionBarDefaultSubmenuBackground));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SUBMENUITEM, null, null, null, null, Theme.key_actionBarDefaultSubmenuItem));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SUBMENUITEM | ThemeDescription.FLAG_IMAGECOLOR, null, null, null, null, Theme.key_actionBarDefaultSubmenuItemIcon));
 
+        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
 
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, Theme.dividerPaint, null, null, Theme.key_divider));
 
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText4));
 
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSettingsCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteValueText));
 
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{HeaderCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueHeader));
 
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueText4));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueText4));
 
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_switchTrack));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_switchTrackChecked));
 
+        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_IMAGECOLOR, new Class[]{BrightnessControlCell.class}, new String[]{"leftImageView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayIcon));
+        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_IMAGECOLOR, new Class[]{BrightnessControlCell.class}, new String[]{"rightImageView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayIcon));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{BrightnessControlCell.class}, new String[]{"seekBarView"}, null, null, null, Theme.key_player_progressBackground));
+        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_PROGRESSBAR, new Class[]{BrightnessControlCell.class}, new String[]{"seekBarView"}, null, null, null, Theme.key_player_progress));
 
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{ThemeTypeCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{ThemeTypeCell.class}, new String[]{"checkImage"}, null, null, null, Theme.key_featuredStickers_addedIcon));
 
+        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_PROGRESSBAR, new Class[]{TextSizeCell.class}, new String[]{"sizeBar"}, null, null, null, Theme.key_player_progress));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, new String[]{"sizeBar"}, null, null, null, Theme.key_player_progressBackground));
 
+        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_PROGRESSBAR, new Class[]{BubbleRadiusCell.class}, new String[]{"sizeBar"}, null, null, null, Theme.key_player_progress));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{BubbleRadiusCell.class}, new String[]{"sizeBar"}, null, null, null, Theme.key_player_progressBackground));
 
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{ChatListCell.class}, null, null, null, Theme.key_radioBackground));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{ChatListCell.class}, null, null, null, Theme.key_radioBackgroundChecked));
 
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{NotificationsCheckCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{NotificationsCheckCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{NotificationsCheckCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_switchTrack));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{NotificationsCheckCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_switchTrackChecked));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, new Drawable[]{Theme.chat_msgInDrawable, Theme.chat_msgInMediaDrawable}, null, Theme.key_chat_inBubble));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, new Drawable[]{Theme.chat_msgInSelectedDrawable, Theme.chat_msgInMediaSelectedDrawable}, null, Theme.key_chat_inBubbleSelected));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, Theme.chat_msgInDrawable.getShadowDrawables(), null, Theme.key_chat_inBubbleShadow));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, Theme.chat_msgInMediaDrawable.getShadowDrawables(), null, Theme.key_chat_inBubbleShadow));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, new Drawable[]{Theme.chat_msgOutDrawable, Theme.chat_msgOutMediaDrawable}, null, Theme.key_chat_outBubble));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, new Drawable[]{Theme.chat_msgOutDrawable, Theme.chat_msgOutMediaDrawable}, null, Theme.key_chat_outBubbleGradient1));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, new Drawable[]{Theme.chat_msgOutDrawable, Theme.chat_msgOutMediaDrawable}, null, Theme.key_chat_outBubbleGradient2));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, new Drawable[]{Theme.chat_msgOutDrawable, Theme.chat_msgOutMediaDrawable}, null, Theme.key_chat_outBubbleGradient3));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, new Drawable[]{Theme.chat_msgOutSelectedDrawable, Theme.chat_msgOutMediaSelectedDrawable}, null, Theme.key_chat_outBubbleSelected));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, new Drawable[]{Theme.chat_msgOutDrawable, Theme.chat_msgOutMediaDrawable}, null, Theme.key_chat_outBubbleShadow));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, new Drawable[]{Theme.chat_msgInDrawable, Theme.chat_msgInMediaDrawable}, null, Theme.key_chat_inBubbleShadow));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, null, null, Theme.key_chat_messageTextIn));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, null, null, Theme.key_chat_messageTextOut));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, new Drawable[]{Theme.chat_msgOutCheckDrawable}, null, Theme.key_chat_outSentCheck));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, new Drawable[]{Theme.chat_msgOutCheckSelectedDrawable}, null, Theme.key_chat_outSentCheckSelected));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, new Drawable[]{Theme.chat_msgOutCheckReadDrawable, Theme.chat_msgOutHalfCheckDrawable}, null, Theme.key_chat_outSentCheckRead));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, new Drawable[]{Theme.chat_msgOutCheckReadSelectedDrawable, Theme.chat_msgOutHalfCheckSelectedDrawable}, null, Theme.key_chat_outSentCheckReadSelected));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, new Drawable[]{Theme.chat_msgMediaCheckDrawable, Theme.chat_msgMediaHalfCheckDrawable}, null, Theme.key_chat_mediaSentCheck));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, null, null, Theme.key_chat_inReplyLine));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, null, null, Theme.key_chat_outReplyLine));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, null, null, Theme.key_chat_inReplyNameText));
@@ -2955,6 +3453,8 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, null, null, Theme.key_chat_inTimeSelectedText));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSizeCell.class}, null, null, null, Theme.key_chat_outTimeSelectedText));
 
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{AppIconsSelectorCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{AppIconsSelectorCell.class}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{AppIconsSelectorCell.class}, null, null, null, Theme.key_windowBackgroundWhiteHintText));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{AppIconsSelectorCell.class}, null, null, null, Theme.key_windowBackgroundWhiteValueText));
         themeDescriptions.addAll(SimpleThemeDescription.createThemeDescriptions(() -> {
@@ -3015,41 +3515,5 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 }
             }
         }
-    }
-
-    /** theme editor: colors this page shows (former ThemeDescription keys) */
-    @Override
-    public void addThemeColorKeys(HashSet<Integer> keys) {
-        super.addThemeColorKeys(keys);
-        keys.add(Theme.key_windowBackgroundWhiteBlackText);
-        keys.add(Theme.key_windowBackgroundWhite);
-        keys.add(Theme.key_chat_mediaSentCheck);
-        keys.add(Theme.key_chat_outSentCheckReadSelected);
-        keys.add(Theme.key_chat_outSentCheckRead);
-        keys.add(Theme.key_chat_outSentCheckSelected);
-        keys.add(Theme.key_chat_outSentCheck);
-        keys.add(Theme.key_chat_messageTextOut);
-        keys.add(Theme.key_chat_inBubbleShadow);
-        keys.add(Theme.key_chat_outBubbleShadow);
-        keys.add(Theme.key_chat_outBubbleSelected);
-        keys.add(Theme.key_chat_outBubbleGradient3);
-        keys.add(Theme.key_chat_outBubbleGradient2);
-        keys.add(Theme.key_chat_outBubbleGradient1);
-        keys.add(Theme.key_chat_outBubble);
-        keys.add(Theme.key_chat_inBubbleSelected);
-        keys.add(Theme.key_chat_inBubble);
-        keys.add(Theme.key_windowBackgroundWhiteGrayText2);
-        keys.add(Theme.key_player_progressBackground);
-        keys.add(Theme.key_player_progress);
-        keys.add(Theme.key_featuredStickers_addedIcon);
-        keys.add(Theme.key_windowBackgroundWhiteGrayIcon);
-        keys.add(Theme.key_windowBackgroundWhiteBlueHeader);
-        keys.add(Theme.key_windowBackgroundWhiteValueText);
-        keys.add(Theme.key_windowBackgroundWhiteGrayText4);
-        keys.add(Theme.key_divider);
-        keys.add(Theme.key_actionBarDefaultSelector);
-        keys.add(Theme.key_actionBarDefaultTitle);
-        keys.add(Theme.key_actionBarDefaultIcon);
-        keys.add(Theme.key_actionBarDefault);
     }
 }

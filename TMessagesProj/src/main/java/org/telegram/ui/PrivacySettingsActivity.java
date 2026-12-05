@@ -13,6 +13,7 @@ import static org.telegram.messenger.LocaleController.formatPluralString;
 import static org.telegram.messenger.LocaleController.getString;
 
 import android.content.Context;
+import android.graphics.Color;
 import android.content.DialogInterface;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
@@ -24,7 +25,6 @@ import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.style.DynamicDrawableSpan;
 import android.text.style.ImageSpan;
-import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
@@ -56,7 +56,6 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.CheckBoxCell;
 import org.telegram.ui.Cells.HeaderCell;
@@ -74,14 +73,12 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.Premium.PremiumGradient;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.TextStyleSpan;
-import org.telegram.ui.Components.blur3.BlurredBackgroundWithFadeDrawable;
-import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
 import org.telegram.ui.bots.BotBiometry;
 import org.telegram.ui.bots.BotBiometrySettings;
-import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.util.ArrayList;
-import java.util.HashSet;
+
+import tw.nekomimi.nekogram.NekoConfig;
 
 public class PrivacySettingsActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
 
@@ -190,7 +187,10 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
 
         getContactsController().loadPrivacySettings();
         getMessagesController().getBlockedPeers(true);
-        currentSync = newSync = getUserConfig().syncContacts;
+        // Huanghun locks device contact syncing off for every account.
+        getUserConfig().syncContacts = false;
+        getUserConfig().saveConfig(false);
+        currentSync = newSync = false;
         currentSuggest = newSuggest = getUserConfig().suggestContacts;
         TLRPC.GlobalPrivacySettings privacySettings = getContactsController().getGlobalPrivacySettings();
         if (privacySettings != null) {
@@ -203,10 +203,10 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         loadPasswordSettings();
         loadPasskeys();
 
-        getNotificationCenter().addWeakObserver(this, NotificationCenter.privacyRulesUpdated);
-        getNotificationCenter().addWeakObserver(this, NotificationCenter.blockedUsersDidLoad);
-        getNotificationCenter().addWeakObserver(this, NotificationCenter.didSetOrRemoveTwoStepPassword);
-        getNotificationCenter().addWeakObserver(this, NotificationCenter.didUpdateGlobalAutoDeleteTimer);
+        getNotificationCenter().addObserver(this, NotificationCenter.privacyRulesUpdated);
+        getNotificationCenter().addObserver(this, NotificationCenter.blockedUsersDidLoad);
+        getNotificationCenter().addObserver(this, NotificationCenter.didSetOrRemoveTwoStepPassword);
+        getNotificationCenter().addObserver(this, NotificationCenter.didUpdateGlobalAutoDeleteTimer);
 
         getUserConfig().loadGlobalTTl();
 
@@ -282,17 +282,11 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
     }
 
     @Override
-    protected boolean useSimpleActionBar() {
-        return true;
-    }
-
-    @Override
     public View createView(Context context) {
-        setHasOwnBackground(true);
-
-        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        simpleActionBar.setTitle(getString(R.string.PrivacySettings));
-        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        actionBar.setAllowOverlayTitle(true);
+        actionBar.setTitle(getString(R.string.PrivacySettings));
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
@@ -301,17 +295,26 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
             }
         });
         if (parentLayout != null && parentLayout.isRightLayout()) {
-            simpleActionBar.setBackButtonImage(R.drawable.ic_ab_close);
+            actionBar.setBackButtonImage(R.drawable.ic_ab_close);
         }
 
         listAdapter = new ListAdapter(context);
 
         fragmentView = new FrameLayout(context);
         FrameLayout frameLayout = (FrameLayout) fragmentView;
+        android.graphics.drawable.Drawable settingsWallpaper = Theme.getCachedWallpaper();
+        if (settingsWallpaper != null) {
+            frameLayout.setBackground(settingsWallpaper);
+            actionBar.setBackgroundColor(Color.TRANSPARENT);
+            actionBar.setCastShadows(false);
+        } else {
+            frameLayout.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+        }
 
         listView = new RecyclerListView(context);
+        listView.setBackgroundColor(Color.TRANSPARENT);
         listView.setSections();
-        listView.setSectionsDrawBackground(true);
+        actionBar.setAdaptiveBackground(listView, false, -1, -1);
         listView.setLayoutManager(layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false) {
             @Override
             public boolean supportsPredictiveItemAnimations() {
@@ -445,7 +448,21 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
             } else if (position == noncontactsRow) {
                 presentFragment(new PrivacyControlActivity(ContactsController.PRIVACY_RULES_TYPE_MESSAGES));
             } else if (position == emailLoginRow) {
-                if (currentPassword == null || currentPassword.login_email_pattern == null) {
+                if (currentPassword == null) {
+                    BulletinFactory.of(PrivacySettingsActivity.this).createSimpleBulletin(
+                            R.raw.chats_infotip,
+                            "正在加载账号安全设置，请稍后重试"
+                    ).show();
+                    return;
+                }
+                if (TextUtils.isEmpty(currentPassword.login_email_pattern)) {
+                    presentFragment(new LoginActivity().changeEmail(() -> {
+                        Bulletin.LottieLayout layout = new Bulletin.LottieLayout(getContext(), null);
+                        layout.setAnimation(R.raw.email_check_inbox);
+                        layout.textView.setText(getString(R.string.YourLoginEmailChangedSuccess));
+                        Bulletin.make(PrivacySettingsActivity.this, layout, Bulletin.DURATION_SHORT).show();
+                        loadPasswordSettings();
+                    }));
                     return;
                 }
 
@@ -471,7 +488,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
                             Bulletin.make(PrivacySettingsActivity.this, layout, duration).show();
 
                             try {
-                                fragmentView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                                if (!NekoConfig.disableVibration.Bool()) fragmentView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
                             } catch (Exception ignored) {}
 
                             loadPasswordSettings();
@@ -500,11 +517,32 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
                 }
             } else if (position == passkeysRow) {
                 if (Build.VERSION.SDK_INT < 28 || !BuildVars.SUPPORTS_PASSKEYS) return;
-                if (currentPasskeys != null && currentPasskeys.size() > 0) {
-                    presentFragment(new PasskeysActivity(currentPasskeys));
-                } else {
-                    PasskeysActivity.showLearnSheet(context, currentAccount, resourceProvider, true);
+                if (currentPassword == null) {
+                    BulletinFactory.of(PrivacySettingsActivity.this).createSimpleBulletin(
+                            R.raw.chats_infotip,
+                            "正在加载账号安全设置，请稍后重试"
+                    ).show();
+                    return;
                 }
+                if (!currentPassword.has_password) {
+                    BulletinFactory.of(PrivacySettingsActivity.this).createSimpleBulletin(
+                            R.raw.chats_infotip,
+                            AndroidUtilities.replaceTags(getString(R.string.PaymentCardSavePaymentInformationInfoLine2).replace("*", "**")),
+                            getString(R.string.Enable),
+                            () -> {
+                                int type;
+                                if (TextUtils.isEmpty(currentPassword.email_unconfirmed_pattern)) {
+                                    type = TwoStepVerificationSetupActivity.TYPE_INTRO;
+                                } else {
+                                    type = TwoStepVerificationSetupActivity.TYPE_EMAIL_CONFIRM;
+                                }
+                                presentFragment(new TwoStepVerificationSetupActivity(type, currentPassword));
+                            }
+                    ).show();
+                    return;
+                }
+                if (currentPasskeys == null) return;
+                presentFragment(new PasskeysActivity(currentPasskeys));
             } else if (position == passcodeRow) {
                 presentFragment(PasscodeActivity.determineOpenFragment());
             } else if (position == secretWebpageRow) {
@@ -540,7 +578,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
                 showDialog(alertDialog);
                 TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
                 if (button != null) {
-                    ThemeBind.textColor(button, Theme.key_text_RedBold);
+                    button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
                 }
             } else if (position == contactsSuggestRow) {
                 final TextCheckCell cell = (TextCheckCell) view;
@@ -564,7 +602,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
                     showDialog(alertDialog);
                     TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
                     if (button != null) {
-                        ThemeBind.textColor(button, Theme.key_text_RedBold);
+                        button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
                     }
                 } else {
                     cell.setChecked(newSuggest = true);
@@ -652,7 +690,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
                     showDialog(alertDialog);
                     TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
                     if (button != null) {
-                        ThemeBind.textColor(button, Theme.key_text_RedBold);
+                        button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
                     }
                 });
                 builder.setNegativeButton(getString("Cancel", R.string.Cancel), null);
@@ -662,7 +700,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
                 showDialog(alertDialog);
                 TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
                 if (button != null) {
-                    ThemeBind.textColor(button, Theme.key_text_RedBold);
+                    button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
                 }
             } else if (position == passportRow) {
                 presentFragment(new PassportActivity(PassportActivity.TYPE_PASSWORD, 0, "", "", null, null, null, null, null));
@@ -678,11 +716,6 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         });
 
         return fragmentView;
-    }
-
-    @Override
-    protected RecyclerListView getListViewForSimpleGlass() {
-        return listView;
     }
 
     @Override
@@ -729,14 +762,9 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         passwordRow = rowCount++;
         autoDeleteMesages = rowCount++;
         passcodeRow = rowCount++;
-        if (getMessagesController().config.settingsDisplayPasskeys.get() && Build.VERSION.SDK_INT >= 28 && BuildVars.SUPPORTS_PASSKEYS) {
-            passkeysRow = rowCount++;
-        }
-        if (currentPassword != null ? currentPassword.login_email_pattern != null : SharedConfig.hasEmailLogin) {
-            emailLoginRow = rowCount++;
-        } else {
-            emailLoginRow = -1;
-        }
+        // 黄昏：所有账号都固定显示通行密钥和邮箱登录入口；实际可用性仍由 Telegram 服务端状态决定。
+        passkeysRow = rowCount++;
+        emailLoginRow = rowCount++;
         blockedRow = rowCount++;
         if (currentPassword != null) {
             boolean hasEmail = currentPassword.login_email_pattern != null;
@@ -769,7 +797,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         groupsRow = rowCount++;
         privacyShadowRow = rowCount++;
 
-        if (getMessagesController().config.autoarchiveAvailable.get() || getUserConfig().isPremium()) {
+        if (getMessagesController().autoarchiveAvailable || getUserConfig().isPremium()) {
             newChatsHeaderRow = rowCount++;
             newChatsRow = rowCount++;
             newChatsSectionRow = rowCount++;
@@ -804,7 +832,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         }
         contactsSectionRow = rowCount++;
         contactsDeleteRow = rowCount++;
-        contactsSyncRow = rowCount++;
+        contactsSyncRow = -1;
         contactsSuggestRow = rowCount++;
         contactsDetailRow = rowCount++;
         secretSectionRow = rowCount++;
@@ -831,26 +859,9 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
             getUserConfig().saveConfig(false);
             updateRows();
         } else {
-            if (currentPassword != null) {
-                int wasEmailRow = emailLoginRow;
-                boolean appear = currentPassword.login_email_pattern != null && emailLoginRow == -1;
-                boolean disappear = currentPassword.login_email_pattern == null && emailLoginRow != -1;
-
-                if (appear || disappear) {
-                    updateRows(false);
-
-                    if (listAdapter != null) {
-                        if (appear) {
-                            listAdapter.notifyItemInserted(emailLoginRow);
-                        } else {
-                            listAdapter.notifyItemRemoved(wasEmailRow);
-                        }
-                    }
-                }
-            }
-
             if (listAdapter != null) {
                 listAdapter.notifyItemChanged(passwordRow);
+                listAdapter.notifyItemChanged(emailLoginRow);
             }
         }
     }
@@ -1192,10 +1203,10 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
                         }
                         textCell.setTextAndValue(addPremiumStar(getString(R.string.PrivacyVoiceMessages)), value, noncontactsRow != -1);
                         ImageView imageView = textCell.getValueImageView();
-                        ThemeBind.colorFilter(imageView, Theme.key_windowBackgroundWhiteGrayIcon, PorterDuff.Mode.MULTIPLY);
+                        imageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon), PorterDuff.Mode.MULTIPLY));
                     } else if (position == noncontactsRow) {
                         value = getString(feeValue ? R.string.ContactsAndFee : noncontactsValue ? R.string.ContactsAndPremium : R.string.P2PEverybody);
-                        textCell.setTextAndValue(getMessagesController().config.newNoncontactPeersRequirePremiumWithoutOwnpremium.get() && !getMessagesController().config.starsPaidMessagesAvailable.get() ? getString(R.string.PrivacyMessages) : addPremiumStar(getString(R.string.PrivacyMessages)), value, musicRow != -1);
+                        textCell.setTextAndValue(getMessagesController().newNoncontactPeersRequirePremiumWithoutOwnpremium && !getMessagesController().starsPaidMessagesAvailable ? getString(R.string.PrivacyMessages) : addPremiumStar(getString(R.string.PrivacyMessages)), value, musicRow != -1);
                     } else if (position == passportRow) {
                         textCell.setText(getString("TelegramPassport", R.string.TelegramPassport), true);
                     } else if (position == deleteAccountRow) {
@@ -1337,7 +1348,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
                         CharSequence val = "";
                         if (currentPassword == null) {
                             showLoading = true;
-                        } else {
+                        } else if (!TextUtils.isEmpty(currentPassword.login_email_pattern)) {
                             SpannableStringBuilder spannable = SpannableStringBuilder.valueOf(currentPassword.login_email_pattern);
                             int startIndex = currentPassword.login_email_pattern.indexOf('*');
                             int endIndex = currentPassword.login_email_pattern.lastIndexOf('*');
@@ -1349,6 +1360,8 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
                                 spannable.setSpan(new TextStyleSpan(run), startIndex, endIndex + 1, 0);
                             }
                             val = spannable;
+                        } else {
+                            val = getString(R.string.PasswordOff);
                         }
                         textCell2.setPrioritizeTitleOverValue(true);
                         textCell2.setTextAndSpoilersValueAndIcon(getString(R.string.EmailLogin), val, R.drawable.msg2_email, true);
@@ -1443,14 +1456,28 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{TextSettingsCell.class, HeaderCell.class, TextCheckCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
+        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundGray));
 
 //        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
+        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
 
+        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
 
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, Theme.dividerPaint, null, null, Theme.key_divider));
 
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSettingsCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteValueText));
 
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{HeaderCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueHeader));
 
+        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{TextInfoPrivacyCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText4));
 
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_switchTrack));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_switchTrackChecked));
 
@@ -1461,23 +1488,9 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
     public boolean isSupportEdgeToEdge() {
         return true;
     }
-
-
-    /** theme editor: colors this page shows (former ThemeDescription keys) */
     @Override
-    public void addThemeColorKeys(HashSet<Integer> keys) {
-        super.addThemeColorKeys(keys);
-        keys.add(Theme.key_windowBackgroundWhiteGrayText2);
-        keys.add(Theme.key_windowBackgroundWhiteBlackText);
-        keys.add(Theme.key_windowBackgroundWhiteGrayText4);
-        keys.add(Theme.key_windowBackgroundGrayShadow);
-        keys.add(Theme.key_windowBackgroundWhiteBlueHeader);
-        keys.add(Theme.key_windowBackgroundWhiteValueText);
-        keys.add(Theme.key_divider);
-        keys.add(Theme.key_listSelector);
-        keys.add(Theme.key_actionBarDefaultSelector);
-        keys.add(Theme.key_actionBarDefaultTitle);
-        keys.add(Theme.key_actionBarDefaultIcon);
-        keys.add(Theme.key_actionBarDefault);
+    public void onInsets(int left, int top, int right, int bottom) {
+        listView.setPadding(0, 0, 0, bottom);
+        listView.setClipToPadding(false);
     }
 }

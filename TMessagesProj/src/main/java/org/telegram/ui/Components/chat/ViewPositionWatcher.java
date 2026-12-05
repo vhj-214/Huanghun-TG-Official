@@ -9,6 +9,8 @@ import android.view.ViewTreeObserver;
 
 import androidx.annotation.NonNull;
 
+import java.lang.ref.WeakReference;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -48,6 +50,7 @@ public final class ViewPositionWatcher implements
     }
 
     private final WeakHashMap<View, List<Tracked>> tracked = new WeakHashMap<>();
+    private final WeakHashMap<View, ViewOnPreDraw> multiwindowPreDraws = new WeakHashMap<>();
     private final RectF tmpRect = new RectF(); // reused for all calculations
     private static final int[] tmpCords = new int[2];
 
@@ -83,18 +86,28 @@ public final class ViewPositionWatcher implements
 
         ensureListening();
 
-        if (multiwindow) {
-            new ViewOnPreDraw(view, this);
+        if (multiwindow && !multiwindowPreDraws.containsKey(view)) {
+            multiwindowPreDraws.put(view, new ViewOnPreDraw(view, this));
         }
     }
 
     /** Unsubscribe a specific view. */
     public void unsubscribe(@NonNull View view) {
         tracked.remove(view);
+        ViewOnPreDraw preDraw = multiwindowPreDraws.remove(view);
+        if (preDraw != null) {
+            preDraw.destroy();
+        }
     }
 
     /** Clear all subscriptions. */
     public void clear() {
+        for (ViewOnPreDraw preDraw : multiwindowPreDraws.values()) {
+            if (preDraw != null) {
+                preDraw.destroy();
+            }
+        }
+        multiwindowPreDraws.clear();
         tracked.clear();
     }
 
@@ -102,7 +115,7 @@ public final class ViewPositionWatcher implements
     public void shutdown() {
         detachIfListening();
         anchorView.removeOnAttachStateChangeListener(this);
-        tracked.clear();
+        clear();
     }
 
     // ─────────────── ViewTreeObserver lifecycle ───────────────
@@ -210,27 +223,21 @@ public final class ViewPositionWatcher implements
         return result;
     }
 
-    /**
-     * Compute the view's rect in parentView coordinates
-     * by summing getX()/getY() up the hierarchy until reaching parentView.
-     *
-     * @return false if parentView is not an ancestor of view.
-     */
-
     private static final float[] tmpOffset = new float[2];
 
-    /** The position of {@code view} in {@code root} by the sum of the positions of its ancestors; false if not under it. */
+    /** Position of {@code view} relative to {@code root}; false if it is not below that root. */
     private static boolean computeOffsetInRoot(@NonNull View view, @NonNull View root, float[] out) {
-        float left = 0f, top = 0f;
+        float left = 0f;
+        float top = 0f;
         View current = view;
         while (current != root) {
             left += current.getX();
             top += current.getY();
-            final ViewParent vp = current.getParent();
+            ViewParent vp = current.getParent();
             if (!(vp instanceof View)) {
                 return false;
             }
-            final View parent = (View) vp;
+            View parent = (View) vp;
             left -= parent.getScrollX();
             top -= parent.getScrollY();
             current = parent;
@@ -239,6 +246,13 @@ public final class ViewPositionWatcher implements
         out[1] = top;
         return true;
     }
+
+    /**
+     * Compute the view's rect in parentView coordinates
+     * by summing getX()/getY() up the hierarchy until reaching parentView.
+     *
+     * @return false if parentView is not an ancestor of view.
+     */
 
     public static boolean computeRectInParent(@NonNull View view,
                                                @NonNull View parentView,
@@ -253,7 +267,7 @@ public final class ViewPositionWatcher implements
 
             ViewParent vp = current.getParent();
             if (!(vp instanceof View)) {
-                break; // the root: parentView is not an ancestor
+                return false; // parentView not found in hierarchy
             }
             View parent = (View) vp;
             left -= parent.getScrollX();
@@ -263,8 +277,7 @@ public final class ViewPositionWatcher implements
         }
 
         if (current != parentView) {
-            // parentView is not an ancestor (e.g. a menu over the tabs of a page whose glass it is): through their
-            // common root, both positions summed up to it
+            // The views may be in different branches but still share a root.
             if (current == null || !computeOffsetInRoot(parentView, current, tmpOffset)) {
                 return false;
             }
@@ -280,54 +293,47 @@ public final class ViewPositionWatcher implements
         return true;
     }
 
-
-
-
-
-
-
-    private static class ViewOnPreDraw {
-
-        private final View view;
+    /** Keeps a listener attached to the active observer as the view detaches or reattaches. */
+    private static final class ViewOnPreDraw {
+        private final WeakReference<View> viewRef;
         private final ViewTreeObserver.OnPreDrawListener listener;
-
         private ViewTreeObserver viewTreeObserver;
+        private boolean destroyed;
 
-        public ViewOnPreDraw(
-                @NonNull View view,
-                @NonNull ViewTreeObserver.OnPreDrawListener listener
-        ) {
-            this.view = view;
+        ViewOnPreDraw(@NonNull View view, @NonNull ViewTreeObserver.OnPreDrawListener listener) {
+            this.viewRef = new WeakReference<>(view);
             this.listener = listener;
-
             view.addOnAttachStateChangeListener(attachStateChangeListener);
-
             if (view.isAttachedToWindow()) {
                 attach();
             }
         }
 
-        private final View.OnAttachStateChangeListener attachStateChangeListener =
-                new View.OnAttachStateChangeListener() {
-                    @Override
-                    public void onViewAttachedToWindow(@NonNull View v) {
-                        attach();
-                    }
+        private final View.OnAttachStateChangeListener attachStateChangeListener = new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(@NonNull View v) {
+                attach();
+            }
 
-                    @Override
-                    public void onViewDetachedFromWindow(@NonNull View v) {
-                        detach();
-                    }
-                };
+            @Override
+            public void onViewDetachedFromWindow(@NonNull View v) {
+                detach();
+            }
+        };
 
         private void attach() {
+            if (destroyed) {
+                return;
+            }
+            View view = viewRef.get();
+            if (view == null) {
+                return;
+            }
             ViewTreeObserver observer = view.getViewTreeObserver();
             if (viewTreeObserver == observer) {
                 return;
             }
-
             detach();
-
             viewTreeObserver = observer;
             if (observer.isAlive()) {
                 observer.addOnPreDrawListener(listener);
@@ -338,16 +344,22 @@ public final class ViewPositionWatcher implements
             if (viewTreeObserver == null) {
                 return;
             }
-
             if (viewTreeObserver.isAlive()) {
                 viewTreeObserver.removeOnPreDrawListener(listener);
             }
             viewTreeObserver = null;
         }
 
-        public void destroy() {
+        void destroy() {
+            if (destroyed) {
+                return;
+            }
+            destroyed = true;
             detach();
-            view.removeOnAttachStateChangeListener(attachStateChangeListener);
+            View view = viewRef.get();
+            if (view != null) {
+                view.removeOnAttachStateChangeListener(attachStateChangeListener);
+            }
         }
     }
 }

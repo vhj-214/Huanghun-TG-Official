@@ -51,8 +51,9 @@ public class PkPassLoader {
     }
 
     /** the pkpass_preview_disabled kill switch from the app config */
+    /** Huanghun has no compatible server kill-switch yet; keep Wallet previews enabled. */
     public static boolean isDisabled(int account) {
-        return MessagesController.getInstance(account).config.pkpassPreviewDisabled.get();
+        return false;
     }
 
     /** a pass small enough to be previewed, with previews allowed; known from the document before it is downloaded */

@@ -47,7 +47,6 @@ import java.util.ArrayList;
 import me.vkryl.android.AnimatorUtils;
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
-import java.util.HashSet;
 
 @SuppressLint("ViewConstructor")
 public class FragmentSearchField extends FrameLayout implements FactorAnimator.Target, Theme.Colorable {
@@ -175,15 +174,12 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
         updateColors();
     }
 
-    public void setHintText(CharSequence text, boolean animated) {
-        editText.setHintText(text, animated);
-    }
-
     public void addAdditionalIcon(View icon) {
         additionalIconsLayout.addView(icon);
     }
 
     private Drawable bg;
+    private Drawable glassBackground;
 
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
@@ -265,6 +261,14 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
         updateColors();
     }
 
+    /** Uses the internal background path without recreating the opaque theme drawable. */
+    public void setGlassBackground(Drawable drawable) {
+        isSectionBackground = false;
+        glassBackground = drawable;
+        bg = drawable;
+        invalidate();
+    }
+
     private boolean isWhiteBackground;
 
     public void setWhiteBackground() {
@@ -275,7 +279,7 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
     @Override
     public void updateColors() {
         final boolean isDark = resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark();
-        bg = isSectionBackground ?
+        bg = glassBackground != null ? glassBackground : isSectionBackground ?
             Theme.createRoundRectDrawableShadowed(dp(20), getThemedColor(Theme.key_windowBackgroundWhite)) :
             Theme.createRoundRectDrawable(dp(20), isWhiteBackground ? getThemedColor(Theme.key_windowBackgroundWhite) : getThemedColor(Theme.key_windowBackgroundWhiteBlackText, isDark ? 0.07f : 0.05f));
         searchIcon.setColorFilter(getThemedColor(Theme.key_windowBackgroundWhiteBlackText, 0.6f), PorterDuff.Mode.MULTIPLY);
@@ -307,13 +311,6 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
 
         invalidate();
     }
-    @Override
-    public void addColorKeys(HashSet<Integer> colors) {
-        colors.add(Theme.key_windowBackgroundWhite);
-        colors.add(Theme.key_windowBackgroundWhiteBlackText);
-        colors.add(Theme.key_listSelector);
-        colors.add(Theme.key_groupcreate_cursor);
-    }
 
     private int getThemedColor(int key) {
         return Theme.getColor(key, resourcesProvider);
@@ -334,20 +331,8 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
         checkCloseButtonVisible();
     }
 
-    private long closeButtonHideDuration = -1;
-
-    /** A quicker fade for the clear button when it hides (e.g. as search closes); showing keeps the usual timing. */
-    public void setCloseButtonHideDuration(long duration) {
-        closeButtonHideDuration = duration;
-    }
-
     private void checkCloseButtonVisible() {
-        final boolean visible = closeButtonForcedVisible || editText.length() > 0;
-        if (closeButtonHideDuration > 0 && visible != animatorCloseIconVisible.getValue()) {
-            animatorCloseIconVisible.setDuration(visible ? 380 : closeButtonHideDuration);
-            animatorCloseIconVisible.setInterpolator(visible ? CubicBezierInterpolator.EASE_OUT_QUINT : CubicBezierInterpolator.EASE_OUT);
-        }
-        animatorCloseIconVisible.setValue(visible, true);
+        animatorCloseIconVisible.setValue(closeButtonForcedVisible || editText.length() > 0, true);
     }
 
     @Override
@@ -558,4 +543,6 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
         }
         searchFilterLayout.setTag(visible ? 1 : null);
     }
+    public void setCloseButtonHideDuration(long duration) { }
+
 }

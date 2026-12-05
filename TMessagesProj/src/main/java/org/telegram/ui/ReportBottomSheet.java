@@ -5,7 +5,6 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.PorterDuff;
 import android.graphics.Path;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -22,7 +21,6 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.LocaleController;
@@ -32,16 +30,13 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
-import org.telegram.tgnet.TLMethod;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_ephemeral;
 import org.telegram.tgnet.tl.TL_stories;
 import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.EditTextCell;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Components.AnimatedFloat;
@@ -59,7 +54,9 @@ import org.telegram.ui.Components.ViewPagerFixed;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Locale;
 
 public class ReportBottomSheet extends BottomSheet {
 
@@ -67,27 +64,6 @@ public class ReportBottomSheet extends BottomSheet {
     private static final int PAGE_TYPE_OPTIONS = 0;
     private static final int PAGE_TYPE_SUB_OPTIONS = 1;
     private final Paint backgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private int fixedNavBarColor;
-
-    @Override
-    public void onThemeColorsChanged() {
-        super.onThemeColorsChanged();
-        try {
-            final int color = Theme.getColor(Theme.key_dialogBackground, resourcesProvider);
-            if (backgroundPaint.getColor() != color) {
-                backgroundPaint.setColor(color);
-                if (containerView != null) {
-                    containerView.invalidate();
-                }
-            }
-            if (navBarColorKey < 0 && navBarColor == fixedNavBarColor && color != navBarColor) {
-                fixedNavBarColor = navBarColor = color;
-                setOverlayNavBarColor(color);
-            }
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-    }
     private final boolean sponsored;
     private final boolean stories;
     private final boolean ephemeral;
@@ -95,6 +71,80 @@ public class ReportBottomSheet extends BottomSheet {
     private final byte[] sponsoredId;
     private final long dialogId;
     private Listener listener;
+
+    /**
+     * Report options are supplied by Telegram as English text instead of
+     * Android string resources. Keep the original option bytes unchanged and
+     * translate only the text shown to users when a Chinese locale is active.
+     */
+    private static String localizeReportText(String text) {
+        if (text == null) {
+            return null;
+        }
+        Locale locale = LocaleController.getInstance().getCurrentLocale();
+        if (locale == null || !locale.getLanguage().startsWith("zh")) {
+            return text;
+        }
+        switch (text.trim().toLowerCase(Locale.US)) {
+            case "what is wrong with this channel?": return LocaleController.getString(R.string.Report2WhatWrongChannel);
+            case "what is wrong with this message?": return LocaleController.getString(R.string.Report2WhatWrongMessage);
+            case "what is wrong with this user?": return LocaleController.getString(R.string.Report2WhatWrongUser);
+            case "what is wrong with this group?": return LocaleController.getString(R.string.Report2WhatWrongGroup);
+            case "i don't like it": return LocaleController.getString(R.string.Report2OptionDislike);
+            case "i do not like it": return LocaleController.getString(R.string.Report2OptionDislike);
+            case "child abuse": return reportChineseFallback(R.string.Report2OptionChildAbuse, "Child abuse", "虐待儿童");
+            case "violence": return LocaleController.getString(R.string.Report2OptionViolence);
+            case "illegal goods and services": return LocaleController.getString(R.string.Report2OptionIllegalGoods);
+            case "illegal adult content": return reportChineseFallback(R.string.Report2OptionAdultContent, "Illegal adult content", "非法成人内容");
+            case "personal data": return reportChineseFallback(R.string.Report2OptionPersonalData, "Personal data", "个人数据");
+            case "scam or fraud": return reportChineseFallback(R.string.Report2OptionScam, "Scam or fraud", "诈骗或欺诈");
+            case "copyright": return LocaleController.getString(R.string.Report2OptionCopyright);
+            case "spam": return LocaleController.getString(R.string.Report2OptionSpam);
+            case "other": return reportChineseFallback(R.string.Report2OptionOther, "Other", "其他");
+            case "it's not illegal, but must be taken down": return LocaleController.getString(R.string.Report2OptionNotIllegal);
+            case "this is not illegal, but must be taken down": return LocaleController.getString(R.string.Report2OptionNotIllegal);
+            case "insults or false information": return LocaleController.getString(R.string.Report2OptionInsultsFalseInformation);
+            case "graphic or disturbing content": return LocaleController.getString(R.string.Report2OptionGraphicDisturbing);
+            case "extreme violence, dismemberment": return LocaleController.getString(R.string.Report2OptionExtremeViolence);
+            case "hate speech or symbols": return LocaleController.getString(R.string.Report2OptionHateSpeechSymbols);
+            case "calling for violence": return LocaleController.getString(R.string.Report2OptionCallingForViolence);
+            case "organized crime": return LocaleController.getString(R.string.Report2OptionOrganizedCrime);
+            case "terrorism": return LocaleController.getString(R.string.Report2OptionTerrorism);
+            case "animal abuse": return LocaleController.getString(R.string.Report2OptionAnimalAbuse);
+            case "harassment or bullying": return LocaleController.getString(R.string.Report2OptionHarassmentBullying);
+            case "suicide or self-harm": return LocaleController.getString(R.string.Report2OptionSelfHarm);
+            case "violent threats": return LocaleController.getString(R.string.Report2OptionViolentThreats);
+            case "doxxing": return LocaleController.getString(R.string.Report2OptionDoxxing);
+            case "graphic violence": return LocaleController.getString(R.string.Report2OptionGraphicViolence);
+            case "sexual content": return LocaleController.getString(R.string.Report2OptionSexualContent);
+            case "copyright infringement": return LocaleController.getString(R.string.Report2OptionCopyrightInfringement);
+            case "weapons": return LocaleController.getString(R.string.Report2OptionWeapons);
+            case "drugs": return LocaleController.getString(R.string.Report2OptionDrugs);
+            case "fake documents": return LocaleController.getString(R.string.Report2OptionFakeDocuments);
+            case "counterfeit money": return LocaleController.getString(R.string.Report2OptionCounterfeitMoney);
+            case "hacking tools and malware": return LocaleController.getString(R.string.Report2OptionHackingTools);
+            case "counterfeit merchandise": return LocaleController.getString(R.string.Report2OptionCounterfeitMerchandise);
+            case "other goods and services": return LocaleController.getString(R.string.Report2OptionOtherGoodsServices);
+            case "promoting illegal content": return LocaleController.getString(R.string.Report2OptionPromotingIllegalContent);
+            case "promoting other content": return LocaleController.getString(R.string.Report2OptionPromotingOtherContent);
+            default: return text;
+        }
+    }
+
+    private static CharSequence localizeReportText(CharSequence text) {
+        return text == null ? null : localizeReportText(text.toString());
+    }
+
+    /**
+     * Keep report options readable even when a vendor build misses the
+     * optional Chinese resource overlay. Telegram returns these labels from
+     * the server, so the normal resource lookup can otherwise fall back to
+     * English on a simplified-Chinese device.
+     */
+    private static String reportChineseFallback(int resourceId, String english, String chinese) {
+        final String value = LocaleController.getString(resourceId);
+        return english.equalsIgnoreCase(value.trim()) ? chinese : value;
+    }
 
     interface Listener {
         default void onReported() {}
@@ -140,8 +190,7 @@ public class ReportBottomSheet extends BottomSheet {
         this.sponsoredId = sponsoredId;
         this.dialogId = dialogId;
         backgroundPaint.setColor(Theme.getColor(Theme.key_dialogBackground, resourcesProvider));
-        fixNavigationBarKey(Theme.key_dialogBackground);
-        fixedNavBarColor = navBarColor;
+        fixNavigationBar(Theme.getColor(Theme.key_dialogBackground, resourcesProvider));
         smoothKeyboardAnimationEnabled = true;
         smoothKeyboardByBottom = true;
         containerView = new ContainerView(context);
@@ -287,7 +336,7 @@ public class ReportBottomSheet extends BottomSheet {
             req.option = option;
             request = req;
         } else if (ephemeral) {
-            TL_ephemeral.TL_reportMessage req = new TL_ephemeral.TL_reportMessage();
+            TLRPC.TL_ephemeral_reportMessage req = new TLRPC.TL_ephemeral_reportMessage();
             req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
             if (messageIds != null && !messageIds.isEmpty()) {
                 req.id = messageIds.get(0);
@@ -331,7 +380,7 @@ public class ReportBottomSheet extends BottomSheet {
                                 nextPage.setOption((TLRPC.TL_channels_sponsoredMessageReportResultChooseOption) response);
                             }
                             if (optionText != null) {
-                                nextPage.setHeaderText(optionText);
+                                nextPage.setHeaderText(localizeReportText(optionText));
                             }
                         }
                     } else if (response instanceof TLRPC.TL_channels_sponsoredMessageReportResultAdsHidden) {
@@ -437,19 +486,8 @@ public class ReportBottomSheet extends BottomSheet {
         }
     }
 
-    private class Page extends FrameLayout implements Theme.Colorable {
+    private class Page extends FrameLayout {
         int pageType;
-
-        @Override
-        public void updateColors() {
-            try {
-                if (headerView != null && headerView.backDrawable != null) {
-                    headerView.backDrawable.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
-                }
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-        }
 
         TLRPC.TL_channels_sponsoredMessageReportResultChooseOption sponsoredOption;
         TLRPC.TL_reportResultChooseOption option;
@@ -483,7 +521,7 @@ public class ReportBottomSheet extends BottomSheet {
                 headerView.setText(LocaleController.getString(R.string.Report2));
             }
             headerView.backDrawable.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
-            ThemeBind.backgroundColor(headerView, Theme.key_dialogBackground, resourcesProvider);
+            headerView.setBackgroundColor(Theme.getColor(Theme.key_dialogBackground, resourcesProvider));
             addView(headerView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.FILL_HORIZONTAL));
 
             listView = new UniversalRecyclerView(context, currentAccount, 0, true, this::fillItems, this::onClick, null, resourcesProvider);
@@ -591,11 +629,11 @@ public class ReportBottomSheet extends BottomSheet {
                 if (sponsoredOption != null || option != null) {
                     HeaderCell headerCell = new HeaderCell(getContext(), Theme.key_windowBackgroundWhiteBlueHeader, 21, 0, 0, false, resourcesProvider);
                     if (sponsoredOption != null) {
-                        headerCell.setText(sponsoredOption.title);
+                        headerCell.setText(localizeReportText(sponsoredOption.title));
                     } else if (option != null) {
-                        headerCell.setText(option.title);
+                        headerCell.setText(localizeReportText(option.title));
                     }
-                    ThemeBind.backgroundColor(headerCell, Theme.key_dialogBackground, ReportBottomSheet.this.resourcesProvider);
+                    headerCell.setBackgroundColor(getThemedColor(Theme.key_dialogBackground));
                     UItem headerItem = UItem.asCustom(headerCell);
                     headerItem.id = -2;
                     items.add(headerItem);
@@ -605,7 +643,7 @@ public class ReportBottomSheet extends BottomSheet {
                 if (sponsoredOption != null) {
                     for (int i = 0; i < sponsoredOption.options.size(); i++) {
                         UItem buttonItem = new UItem(UniversalAdapter.VIEW_TYPE_RIGHT_ICON_TEXT, false);
-                        buttonItem.text = sponsoredOption.options.get(i).text;
+                        buttonItem.text = localizeReportText(sponsoredOption.options.get(i).text);
                         buttonItem.iconResId = R.drawable.msg_arrowright;
                         buttonItem.id = i;
                         items.add(buttonItem);
@@ -614,7 +652,7 @@ public class ReportBottomSheet extends BottomSheet {
                 } else if (option != null) {
                     for (int i = 0; i < option.options.size(); i++) {
                         UItem buttonItem = new UItem(UniversalAdapter.VIEW_TYPE_RIGHT_ICON_TEXT, false);
-                        buttonItem.text = option.options.get(i).text;
+                        buttonItem.text = localizeReportText(option.options.get(i).text);
                         buttonItem.iconResId = R.drawable.msg_arrowright;
                         buttonItem.id = i;
                         items.add(buttonItem);
@@ -650,15 +688,15 @@ public class ReportBottomSheet extends BottomSheet {
                     }
 
                     if (buttonContainer == null) {
-                        button = new ButtonWithCounterView(getContext(), resourcesProvider);
+                        button = new ButtonWithCounterView(getContext(), resourcesProvider).setRound();
                         button.setText(LocaleController.getString(R.string.Report2Send), false);
 
                         buttonContainer = new FrameLayout(getContext());
-                        ThemeBind.backgroundColor(buttonContainer, Theme.key_dialogBackground, resourcesProvider);
+                        buttonContainer.setBackgroundColor(Theme.getColor(Theme.key_dialogBackground, resourcesProvider));
                         buttonContainer.addView(button, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.FILL, 12, 12, 12, 12));
 
                         View buttonShadow = new View(getContext());
-                        ThemeBind.backgroundColor(buttonShadow, Theme.key_divider, resourcesProvider);
+                        buttonShadow.setBackgroundColor(Theme.getColor(Theme.key_divider, resourcesProvider));
                         buttonContainer.addView(buttonShadow, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 1f / AndroidUtilities.density, Gravity.TOP));
                     }
                     button.setEnabled(commentOption.optional || !TextUtils.isEmpty(editTextCell.getText()));
@@ -677,17 +715,15 @@ public class ReportBottomSheet extends BottomSheet {
 
                 if (sponsored && pageType == PAGE_TYPE_OPTIONS) {
                     FrameLayout frameLayout = new FrameLayout(getContext());
-                    Drawable shadowDrawable = getContext().getResources().getDrawable(R.drawable.greydivider).mutate();
-                    ThemeBind.drawableColorFilter(frameLayout, shadowDrawable, Theme.key_windowBackgroundGrayShadow, resourcesProvider, PorterDuff.Mode.MULTIPLY);
-                    Drawable background = new ColorDrawable(0xFFFFFFFF);
-                    ThemeBind.drawableColorFilter(frameLayout, background, Theme.key_windowBackgroundGray, resourcesProvider, PorterDuff.Mode.SRC_IN);
+                    Drawable shadowDrawable = Theme.getThemedDrawable(getContext(), R.drawable.greydivider, Theme.getColor(Theme.key_windowBackgroundGrayShadow, resourcesProvider));
+                    Drawable background = new ColorDrawable(getThemedColor(Theme.key_windowBackgroundGray));
                     CombinedDrawable combinedDrawable = new CombinedDrawable(background, shadowDrawable, 0, 0);
                     combinedDrawable.setFullsize(true);
                     frameLayout.setBackground(combinedDrawable);
                     LinkSpanDrawable.LinksTextView textView = new LinkSpanDrawable.LinksTextView(getContext());
                     textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
                     textView.setText(AndroidUtilities.replaceLinks(LocaleController.getString(R.string.ReportAdLearnMore), resourcesProvider));
-                    ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteGrayText3, resourcesProvider);
+                    textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText3, resourcesProvider));
                     textView.setGravity(Gravity.CENTER);
                     frameLayout.addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER, 16, 16, 16, 16));
                     UItem bottomItem = UItem.asCustom(frameLayout);
@@ -745,7 +781,7 @@ public class ReportBottomSheet extends BottomSheet {
                 textView.setTypeface(AndroidUtilities.bold());
                 textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
                 textView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
-                ThemeBind.textColor(textView, Theme.key_dialogTextBlack, resourcesProvider);
+                textView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider));
                 addView(textView);
 
                 btnBack = new ImageView(context);
@@ -794,16 +830,7 @@ public class ReportBottomSheet extends BottomSheet {
         Context context,
         long dialogId
     ) {
-        openChat(currentAccount, context, null, dialogId);
-    }
-
-    public static void openChat(
-        int currentAccount,
-        Context context,
-        BulletinFactory bulletinFactory,
-        long dialogId
-    ) {
-        open(currentAccount, context, dialogId, false, false, new ArrayList<>(), bulletinFactory, null, new byte[]{}, null, null);
+        open(currentAccount, context, dialogId, false, false, new ArrayList<>(), null, null, new byte[]{}, null, null);
     }
 
     public static void openChat(
@@ -886,7 +913,7 @@ public class ReportBottomSheet extends BottomSheet {
     ) {
         if (context == null || messageIds == null) return;
         final boolean[] done = new boolean[] { false };
-        final TLMethod<TLRPC.ReportResult> request;
+        final TLObject request;
         if (stories) {
             TL_stories.TL_stories_report req = new TL_stories.TL_stories_report();
             req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
@@ -895,7 +922,7 @@ public class ReportBottomSheet extends BottomSheet {
             req.message = TextUtils.isEmpty(message) ? "" : message;
             request = req;
         } else if (ephemeral) {
-            TL_ephemeral.TL_reportMessage req = new TL_ephemeral.TL_reportMessage();
+            TLRPC.TL_ephemeral_reportMessage req = new TLRPC.TL_ephemeral_reportMessage();
             req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
             if (!messageIds.isEmpty()) {
                 req.id = messageIds.get(0);
@@ -911,65 +938,69 @@ public class ReportBottomSheet extends BottomSheet {
             req.message = TextUtils.isEmpty(message) ? "" : message;
             request = req;
         }
-        ConnectionsManager.getInstance(currentAccount).sendRequestTyped(request, AndroidUtilities::runOnUIThread, (response, error) -> {
-            if (response instanceof TLRPC.TL_reportResultChooseOption || response instanceof TLRPC.TL_reportResultAddComment) {
-                final ReportBottomSheet sheet = new ReportBottomSheet(context, resourceProvider, stories, ephemeral, dialogId, messageIds);
-                if (response instanceof TLRPC.TL_reportResultChooseOption) {
-                    sheet.setReportChooseOption((TLRPC.TL_reportResultChooseOption) response);
-                } else if (response instanceof TLRPC.TL_reportResultAddComment) {
-                    sheet.setReportChooseOption((TLRPC.TL_reportResultAddComment) response);
-                }
-                sheet.setListener(new ReportBottomSheet.Listener() {
-                    @Override
-                    public void onReported() {
+        ConnectionsManager.getInstance(currentAccount).sendRequest(request, (response, error) -> {
+            if (response != null) {
+                if (response instanceof TLRPC.TL_reportResultChooseOption || response instanceof TLRPC.TL_reportResultAddComment) {
+                    AndroidUtilities.runOnUIThread(() -> {
+                        final ReportBottomSheet sheet = new ReportBottomSheet(context, resourceProvider, stories, ephemeral, dialogId, messageIds);
+                        if (response instanceof TLRPC.TL_reportResultChooseOption) {
+                            sheet.setReportChooseOption((TLRPC.TL_reportResultChooseOption) response);
+                        } else if (response instanceof TLRPC.TL_reportResultAddComment) {
+                            sheet.setReportChooseOption((TLRPC.TL_reportResultAddComment) response);
+                        }
+                        sheet.setListener(new ReportBottomSheet.Listener() {
+                            @Override
+                            public void onReported() {
+                                if (!done[0] && whenDone != null) {
+                                    done[0] = true;
+                                    whenDone.run(true);
+                                }
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    if (LaunchActivity.getSafeLastFragment() == null) return;
+                                    final BulletinFactory bf = bulletinFactory == null ? BulletinFactory.of(LaunchActivity.getSafeLastFragment()) : bulletinFactory;
+                                    if (bf == null) return;
+                                    bf
+                                        .createSimpleBulletin(
+                                            R.raw.msg_antispam,
+                                            LocaleController.getString(R.string.ReportChatSent),
+                                            LocaleController.getString(R.string.Reported2)
+                                        )
+                                        .setDuration(Bulletin.DURATION_PROLONG)
+                                        .show();
+                                }, 200);
+                            }
+                        });
+                        sheet.setOnDismissListener(() -> {
+                            if (!done[0] && whenDone != null) {
+                                done[0] = true;
+                                whenDone.run(false);
+                            }
+                        });
+                        sheet.show();
+                    });
+                } else if (response instanceof TLRPC.TL_reportResultReported) {
+                    AndroidUtilities.runOnUIThread(() -> {
                         if (!done[0] && whenDone != null) {
                             done[0] = true;
                             whenDone.run(true);
                         }
-                        AndroidUtilities.runOnUIThread(() -> {
-                            if (LaunchActivity.getSafeLastFragment() == null) return;
-                            final BulletinFactory bf = bulletinFactory == null ? BulletinFactory.of(LaunchActivity.getSafeLastFragment()) : bulletinFactory;
+                        Runnable showToast = () -> {
+                            BaseFragment fragment = LaunchActivity.getSafeLastFragment();
+                            if (fragment == null) return;
+                            final BulletinFactory bf = BulletinFactory.of(fragment);
                             if (bf == null) return;
                             bf
                                 .createSimpleBulletin(
-                                    R.raw.msg_antispam,
-                                    LocaleController.getString(R.string.ReportChatSent),
-                                    LocaleController.getString(R.string.Reported2)
+                                        R.raw.msg_antispam,
+                                        LocaleController.getString(R.string.ReportChatSent),
+                                        LocaleController.getString(R.string.Reported2)
                                 )
                                 .setDuration(Bulletin.DURATION_PROLONG)
                                 .show();
-                        }, 200);
-                    }
-                });
-                sheet.setOnDismissListener(() -> {
-                    if (!done[0] && whenDone != null) {
-                        done[0] = true;
-                        whenDone.run(false);
-                    }
-                });
-                sheet.show();
-            } else if (response instanceof TLRPC.TL_reportResultReported || true) {
-                AndroidUtilities.runOnUIThread(() -> {
-                    if (!done[0] && whenDone != null) {
-                        done[0] = true;
-                        whenDone.run(true);
-                    }
-                    Runnable showToast = () -> {
-                        BaseFragment fragment = LaunchActivity.getSafeLastFragment();
-                        if (fragment == null) return;
-                        final BulletinFactory bf = BulletinFactory.of(fragment);
-                        if (bf == null) return;
-                        bf
-                            .createSimpleBulletin(
-                                    R.raw.msg_antispam,
-                                    LocaleController.getString(R.string.ReportChatSent),
-                                    LocaleController.getString(R.string.Reported2)
-                            )
-                            .setDuration(Bulletin.DURATION_PROLONG)
-                            .show();
-                    };
-                    AndroidUtilities.runOnUIThread(showToast, 220);
-                }, 200);
+                        };
+                        AndroidUtilities.runOnUIThread(showToast, 220);
+                    }, 200);
+                }
             }
         });
     }

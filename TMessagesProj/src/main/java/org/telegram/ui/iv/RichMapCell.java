@@ -32,7 +32,6 @@ import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 
 public class RichMapCell extends RichBlockCell
     implements Theme.Colorable, TextSelectionHelper.ArticleSelectableView, RichCaptionHost {
@@ -82,7 +81,7 @@ public class RichMapCell extends RichBlockCell
 
         placeholderIcon = getContext().getResources().getDrawable(R.drawable.msg_map).mutate();
 
-        setBlockPadding(dp(16), dp(6), dp(16), dp(4));
+        setBlockPadding(0, dp(6), 0, dp(4));
 
         clickView = new View(context);
         clickView.setOnClickListener(v -> {
@@ -111,7 +110,7 @@ public class RichMapCell extends RichBlockCell
 
     @Override
     protected int nestedContentMargin() {
-        return 0;
+        return dp(16); // edge-to-edge map at top level; inside a quote/list it needs the page margin
     }
 
     public void bind(BlockRow row, Delegate delegate) {
@@ -184,7 +183,7 @@ public class RichMapCell extends RichBlockCell
             final WebFile webFile = WebFile.createWithGeoPoint(map.geo, wDp, hDp, MAP_ZOOM, Math.min(2, (int) Math.ceil(AndroidUtilities.density)));
             imageReceiver.setImage(ImageLocation.getForWebFile(webFile), null, null, null, null, 0);
         } else {
-            final String url = AndroidUtilities.formapMapUrl(currentAccount, map.geo.lat, map.geo._long, wDp, hDp, true, MAP_ZOOM, -1);
+            final String url = AndroidUtilities.formapMapUrl(false, map.geo.lat, map.geo._long, wDp, hDp, true, MAP_ZOOM);
             imageReceiver.setImage(url, null, null, null, 0);
         }
     }
@@ -211,13 +210,6 @@ public class RichMapCell extends RichBlockCell
         hintPaint.setColor(Theme.multAlpha(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider), 0.5f));
         placeholderIcon.setColorFilter(new PorterDuffColorFilter(Theme.multAlpha(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider), 0.5f), PorterDuff.Mode.SRC_IN));
         if (caption != null) caption.applyColors();
-    }
-    @Override
-    public void addColorKeys(HashSet<Integer> colors) {
-        colors.add(Theme.key_chat_inLocationBackground);
-        colors.add(Theme.key_chat_inFileBackground);
-        colors.add(Theme.key_chat_inTextSelectionHighlight);
-        colors.add(Theme.key_windowBackgroundWhiteBlackText);
     }
 
     @Override

@@ -125,11 +125,9 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.AvatarSpan;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Cells.ShareDialogCell;
-import org.telegram.ui.Components.ForegroundColorSpanThemable;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.BlurringShader;
@@ -175,13 +173,13 @@ import org.telegram.ui.Stories.StoryViewer;
 import org.telegram.ui.Stories.StoryWaveEffectView;
 import org.telegram.ui.WrappedResourceProvider;
 
-import org.telegram.utils.gallery.GalleryStore;
-
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+
+import tw.nekomimi.nekogram.NekoConfig;
 
 public class StoryRecorder implements NotificationCenter.NotificationCenterDelegate {
 
@@ -2382,8 +2380,8 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 if (visibleBulletin != null && visibleBulletin.tag == 2) {
                     return false;
                 }
-                final int symbols = MessagesController.getInstance(currentAccount).config.storyCaptionLengthLimitPremium.get();
-                final int times = Math.round((float) symbols / MessagesController.getInstance(currentAccount).config.storyCaptionLengthLimitDefault.get());
+                final int symbols = MessagesController.getInstance(currentAccount).storyCaptionLengthLimitPremium;
+                final int times = Math.round((float) symbols / MessagesController.getInstance(currentAccount).storyCaptionLengthLimitDefault);
                 SpannableStringBuilder text = AndroidUtilities.replaceTags(formatPluralString("CaptionPremiumSubtitle", times, "" + symbols));
                 int startIndex = text.toString().indexOf("__");
                 if (startIndex >= 0) {
@@ -2391,7 +2389,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                     int endIndex = text.toString().indexOf("__");
                     if (endIndex >= 0) {
                         text.replace(endIndex, endIndex + 2, "");
-                        text.setSpan(new ForegroundColorSpanThemable(Theme.key_chat_messageLinkIn, resourcesProvider), startIndex, endIndex, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        text.setSpan(new ForegroundColorSpan(Theme.getColor(Theme.key_chat_messageLinkIn, resourcesProvider)), startIndex, endIndex, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         text.setSpan(new ClickableSpan() {
                             @Override
                             public void updateDrawState(@NonNull TextPaint ds) {
@@ -3891,7 +3889,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 takingPhoto = CameraController.getInstance().takePicture(outputFile, true, cameraView.getCameraSessionObject(), (orientation) -> {
                     if (useDisplayFlashlight()) {
                         try {
-                            windowView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
+                            if (!NekoConfig.disableVibration.Bool()) windowView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
                         } catch (Exception ignore) {}
                     }
                     takingPhoto = false;
@@ -7131,8 +7129,8 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         dialog.show();
         View positiveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         if (positiveButton instanceof TextView) {
-            ThemeBind.textColor((TextView) positiveButton, Theme.key_text_RedBold, resourcesProvider);
-            ThemeBind.selectorBackground(positiveButton, Theme.createRadSelectorDrawable(ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_text_RedBold, resourcesProvider), (int) (0.2f * 255)), 6, 6), null, ThemeBind.alpha(Theme.key_text_RedBold, (int) (0.2f * 255)), resourcesProvider);
+            ((TextView) positiveButton).setTextColor(Theme.getColor(Theme.key_text_RedBold, resourcesProvider));
+            positiveButton.setBackground(Theme.createRadSelectorDrawable(ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_text_RedBold, resourcesProvider), (int) (0.2f * 255)), 6, 6));
         }
     }
 
@@ -7197,7 +7195,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 collageLayoutView.setCameraThumb(drawable);
                 if (activity.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
                     new AlertDialog.Builder(getContext(), resourcesProvider)
-                        .setTopAnimation(R.raw.permission_request_camera, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground)).setTopBackgroundColorKey(Theme.key_dialogTopBackground, null)
+                        .setTopAnimation(R.raw.permission_request_camera, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground))
                         .setMessage(AndroidUtilities.replaceTags(getString(R.string.PermissionNoCameraWithHint)))
                         .setPositiveButton(getString(R.string.PermissionOpenSettings), (dialogInterface, i) -> {
                             try {
@@ -7335,7 +7333,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 animateGalleryListView(true);
             } else {
                 new AlertDialog.Builder(getContext(), resourcesProvider)
-                    .setTopAnimation(R.raw.permission_request_folder, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground)).setTopBackgroundColorKey(Theme.key_dialogTopBackground, null)
+                    .setTopAnimation(R.raw.permission_request_folder, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground))
                     .setMessage(AndroidUtilities.replaceTags(getString(R.string.PermissionStorageWithHint)))
                     .setPositiveButton(getString(R.string.PermissionOpenSettings), (dialogInterface, i) -> {
                         try {
@@ -7353,7 +7351,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         } else if (requestCode == 112) {
             if (!granted) {
                 new AlertDialog.Builder(getContext(), resourcesProvider)
-                    .setTopAnimation(R.raw.permission_request_camera, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground)).setTopBackgroundColorKey(Theme.key_dialogTopBackground, null)
+                    .setTopAnimation(R.raw.permission_request_camera, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground))
                     .setMessage(AndroidUtilities.replaceTags(getString(R.string.PermissionNoCameraMicVideo)))
                     .setPositiveButton(getString(R.string.PermissionOpenSettings), (dialogInterface, i) -> {
                         try {
@@ -7371,7 +7369,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         } else if (requestCode == 115) {
             if (!granted) {
                 new AlertDialog.Builder(getContext(), resourcesProvider)
-                    .setTopAnimation(R.raw.permission_request_folder, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground)).setTopBackgroundColorKey(Theme.key_dialogTopBackground, null)
+                    .setTopAnimation(R.raw.permission_request_folder, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground))
                     .setMessage(AndroidUtilities.replaceTags(getString(R.string.PermissionNoAudioStorageStory)))
                     .setPositiveButton(getString(R.string.PermissionOpenSettings), (dialogInterface, i) -> {
                         try {
@@ -7403,7 +7401,20 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.storiesDraftsUpdated) {
+        if (id == NotificationCenter.albumsDidLoad) {
+            if (recordControl != null) {
+                recordControl.updateGalleryImage();
+            }
+            if (lastGallerySelectedAlbum != null && MediaController.allMediaAlbums != null) {
+                for (int a = 0; a < MediaController.allMediaAlbums.size(); a++) {
+                    MediaController.AlbumEntry entry = MediaController.allMediaAlbums.get(a);
+                    if (entry.bucketId == lastGallerySelectedAlbum.bucketId && entry.videoOnly == lastGallerySelectedAlbum.videoOnly) {
+                        lastGallerySelectedAlbum = entry;
+                        break;
+                    }
+                }
+            }
+        } else if (id == NotificationCenter.storiesDraftsUpdated) {
             if (recordControl != null && !showSavedDraftHint) {
                 recordControl.updateGalleryImage();
             }
@@ -7429,21 +7440,14 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         }
     }
 
-    // the gallery screen finds the last album again by its folder; the record button shows the newest photo
-    private final GalleryStore.Listener galleryListener = (previous, current, prepared, guids) -> {
-        if (recordControl != null) {
-            recordControl.updateGalleryImage();
-        }
-    };
-
     public void addNotificationObservers() {
-        GalleryStore.getInstance().addListener(galleryListener);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.albumsDidLoad);
         NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.storiesDraftsUpdated);
         NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.storiesLimitUpdate);
     }
 
     public void removeNotificationObservers() {
-        GalleryStore.getInstance().removeListener(galleryListener);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.albumsDidLoad);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.storiesDraftsUpdated);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.storiesLimitUpdate);
     }
@@ -7590,7 +7594,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
 
     public void setIconMuted(boolean muted, boolean animated) {
         if (muteButtonDrawable == null) {
-            muteButtonDrawable = new RLottieDrawable(R.raw.media_mute_unmute, AndroidUtilities.dp(28), AndroidUtilities.dp(28), true, null);
+            muteButtonDrawable = new RLottieDrawable(R.raw.media_mute_unmute, "media_mute_unmute", AndroidUtilities.dp(28), AndroidUtilities.dp(28), true, null);
             muteButtonDrawable.multiplySpeed(1.5f);
         }
         muteButton.setAnimation(muteButtonDrawable);
@@ -7671,7 +7675,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
 
     public ImageView getThemeButton() {
         if (themeButton == null) {
-            themeButtonDrawable = new RLottieDrawable(R.raw.sun_outline, dp(28), dp(28), true, null);
+            themeButtonDrawable = new RLottieDrawable(R.raw.sun_outline, "" + R.raw.sun_outline, dp(28), dp(28), true, null);
             themeButtonDrawable.setPlayInDirectionOfCustomEndFrame(true);
             if (!(outputEntry != null && outputEntry.isDark)) {
                 themeButtonDrawable.setCustomEndFrame(0);
@@ -7682,10 +7686,10 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             }
             themeButtonDrawable.beginApplyLayerColors();
             int color = Theme.getColor(Theme.key_chats_menuName, resourcesProvider);
-            themeButtonDrawable.setLayerColor("Sunny", color);
-            themeButtonDrawable.setLayerColor("Path 6", color);
-            themeButtonDrawable.setLayerColor("Path", color);
-            themeButtonDrawable.setLayerColor("Path 5", color);
+            themeButtonDrawable.setLayerColor("Sunny.**", color);
+            themeButtonDrawable.setLayerColor("Path 6.**", color);
+            themeButtonDrawable.setLayerColor("Path.**", color);
+            themeButtonDrawable.setLayerColor("Path 5.**", color);
             themeButtonDrawable.commitApplyLayerColors();
             themeButton = new ImageView(getContext());
             themeButton.setScaleType(ImageView.ScaleType.CENTER);

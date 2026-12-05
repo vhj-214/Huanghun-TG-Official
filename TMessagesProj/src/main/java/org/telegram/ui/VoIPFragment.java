@@ -11,6 +11,7 @@ import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
 import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
+import android.annotation.SuppressLint;
 import android.annotation.TargetApi;
 import android.app.Activity;
 import android.app.KeyguardManager;
@@ -55,6 +56,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 import android.widget.ToggleButton;
 
 import androidx.annotation.NonNull;
@@ -82,10 +84,15 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
-import org.telegram.utils.pip.PipEnvironment;
-import org.telegram.ui.Components.voip.VoIPPipContent;
+import org.telegram.messenger.pip.activity.IPipActivityActionListener;
+import org.telegram.messenger.pip.source.IPipSourceDelegate;
+import org.telegram.messenger.pip.utils.PipActions;
+import org.telegram.messenger.pip.utils.PipPermissions;
+import org.telegram.messenger.pip.PipSource;
+import org.telegram.messenger.pip.utils.PipUtils;
 import org.telegram.messenger.voip.EncryptionKeyEmojifier;
 import org.telegram.messenger.voip.Instance;
+import org.telegram.messenger.voip.HuanghunVirtualCameraCapturer;
 import org.telegram.messenger.voip.VideoCapturerDevice;
 import org.telegram.messenger.voip.VoIPService;
 import org.telegram.messenger.voip.VoIPServiceState;
@@ -97,6 +104,7 @@ import org.telegram.tgnet.tl.TL_phone;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.DarkAlertDialog;
+import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
@@ -134,8 +142,11 @@ import org.telegram.ui.Components.voip.VoIpCoverView;
 import org.telegram.ui.Components.voip.VoIpSnowView;
 import org.telegram.ui.Components.voip.VoIpSwitchLayout;
 import org.telegram.ui.Stories.recorder.HintView2;
+
+import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.settings.HuanghunCallSettingsActivity;
 import org.webrtc.EglBase;
-import org.telegram.messenger.voip.render.VoIPGlRectDrawer;
+import org.webrtc.GlRectDrawer;
 import org.webrtc.RendererCommon;
 import org.telegram.messenger.voip.render.TextureViewRenderer;
 
@@ -146,7 +157,8 @@ import java.util.Map;
 
 public class VoIPFragment implements
     VoIPService.StateListener,
-    NotificationCenter.NotificationCenterDelegate
+    NotificationCenter.NotificationCenterDelegate,
+    IPipSourceDelegate
 {
 
     private final static int STATE_GONE = 0;
@@ -162,8 +174,12 @@ public class VoIPFragment implements
 
     private VoIpSwitchLayout bottomSpeakerBtn;
     private VoIpSwitchLayout bottomVideoBtn;
+    private TextView bottomVirtualSettingsBtn;
     private VoIpSwitchLayout bottomMuteBtn;
     private VoIPToggleButton bottomEndCallBtn;
+    // 仅在通话专区的虚拟摄像头实际开始输出时显示，不参与官方底部按钮的状态切换动画。
+    private LinearLayout virtualCameraControls;
+    private TextView virtualCameraPausePlayButton;
     private final VoIPBackgroundProvider backgroundProvider = new VoIPBackgroundProvider();
 
     private ViewGroup fragmentView;
@@ -201,11 +217,33 @@ public class VoIPFragment implements
 
     private TextureViewRenderer callingUserMiniTextureRenderer;
     private VoIPTextureView callingUserTextureView;
+
+    public VoIPTextureView getCallingUserVideoView() {
+        return callingUserTextureView;
+    }
+
+    /** The system PiP window took over the call video (official VoIPPipContent entry points). */
+    public void enterSystemPip(VoIPTextureView view) {
+        pipTextureView = view;
+        pipHidePrimaryWindowView(null);
+    }
+
+    public void exitSystemPip() {
+        pipShowPrimaryWindowView(null);
+    }
+
+    /** System PiP was closed by the user: drop the call screen, the call goes on. */
+    public void closeWithoutPip() {
+        isFinished = true;
+        finish();
+    }
+
     private VoIPTextureView currentUserTextureView;
 
     private AcceptDeclineView acceptDeclineView;
     private boolean isNearEar;
 
+    private PipSource pipSource;
 
     View bottomShadow;
     View topShadow;
@@ -358,30 +396,6 @@ public class VoIPFragment implements
                 return super.dispatchKeyEvent(event);
             }
 
-            // the app opts into predictive back: KEYCODE_BACK does not reach this window on 13+
-            private Object backCallback;
-
-            @Override
-            protected void onAttachedToWindow() {
-                super.onAttachedToWindow();
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backCallback == null) {
-                    backCallback = BackCallbacks.register(this, () -> {
-                        if (!fragment.isFinished && !fragment.switchingToPip && !fragment.lockOnScreen) {
-                            fragment.onBackPressed();
-                        }
-                    });
-                }
-            }
-
-            @Override
-            protected void onDetachedFromWindow() {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backCallback != null) {
-                    BackCallbacks.unregister(this, backCallback);
-                    backCallback = null;
-                }
-                super.onDetachedFromWindow();
-            }
-
             @Override
             public void draw(@NonNull Canvas canvas) {
                 if (fragment.windowViewSkipRender) {
@@ -440,7 +454,16 @@ public class VoIPFragment implements
             fragment.updateSystemBarColors();
         }
 
-        VoIPPipContent.update();
+        final VoIPService service = VoIPService.getSharedInstance();
+        if (service != null && service.getRemoteVideoState() == Instance.VIDEO_STATE_ACTIVE) {
+            if (PipUtils.checkPermissions(activity) == PipPermissions.PIP_GRANTED_PIP) {
+                instance.pipSource = new PipSource.Builder(activity, instance)
+                    .setTagPrefix("voip-fragment-pip")
+                    .setContentView(instance.callingUserTextureView.renderer)
+                    .setPlaceholderView(instance.callingUserTextureView.getPlaceholderView())
+                    .build();
+            }
+        }
     }
 
     private void onBackPressed() {
@@ -466,8 +489,11 @@ public class VoIPFragment implements
                 return;
             }
             if (canSwitchToPip && (VoIPService.getSharedInstance() != null && !VoIPService.getSharedInstance().isConverting()) && !lockOnScreen) {
-                // the bubble is shown in the app without any permission
-                switchToPip();
+                if (PipUtils.checkAnyPipPermissions(activity)) {
+                    switchToPip();
+                } else {
+                    requestInlinePermissions();
+                }
             } else {
                 windowView.finish();
             }
@@ -496,7 +522,6 @@ public class VoIPFragment implements
             instance.destroy();
         }
         instance = null;
-        VoIPPipContent.update();
     }
 
     public static VoIPFragment getInstance() {
@@ -538,11 +563,11 @@ public class VoIPFragment implements
         isOutgoing = state.isOutgoing();
         previousState = -1;
         currentState = state.getCallState();
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.webRtcSpeakerAmplitudeEvent);
-        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.voipServiceCreated);
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.closeInCallActivity);
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.nearEarEvent);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.webRtcSpeakerAmplitudeEvent);
+        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.voipServiceCreated);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.emojiLoaded);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.closeInCallActivity);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.nearEarEvent);
     }
 
     private void destroy() {
@@ -554,6 +579,10 @@ public class VoIPFragment implements
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.closeInCallActivity);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.nearEarEvent);
+        if (pipSource != null) {
+            pipSource.destroy();
+            pipSource = null;
+        }
         if (addPeopleSheet != null) {
             addPeopleSheet.dismiss();
             addPeopleSheet = null;
@@ -627,7 +656,19 @@ public class VoIPFragment implements
         if (videoState == Instance.VIDEO_STATE_ACTIVE && !isVideoCall) {
             isVideoCall = true;
         }
-        VoIPPipContent.update();
+        final VoIPService service = VoIPService.getSharedInstance();
+        if (service != null && service.getRemoteVideoState() == Instance.VIDEO_STATE_ACTIVE) {
+            if (pipSource == null && PipUtils.checkPermissions(activity) == PipPermissions.PIP_GRANTED_PIP) {
+                pipSource = new PipSource.Builder(activity, instance)
+                    .setTagPrefix("voip-fragment-pip")
+                    .setContentView(callingUserTextureView.renderer)
+                    .setPlaceholderView(callingUserTextureView.getPlaceholderView())
+                    .build();
+            }
+        } else if (pipSource != null) {
+            pipSource.destroy();
+            pipSource = null;
+        }
         updateViewState();
     }
 
@@ -635,6 +676,11 @@ public class VoIPFragment implements
     public void onCameraSwitch(boolean isFrontFace) {
         previousState = currentState;
         updateViewState();
+    }
+
+    @Override
+    public void onCameraFirstFrameAvailable() {
+        updateVirtualCameraControls();
     }
 
     @Override
@@ -1059,8 +1105,11 @@ public class VoIPFragment implements
         frameLayout.addView(rateCallLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT, 0, 380, 0, 0));
 
         buttonsLayout = new VoIPButtonsLayout(context);
+        // 虚拟设置与通话控制共享底栏，统一增大触控尺寸，避免来电界面中按钮过小难以点击。
+        buttonsLayout.setChildSize(84);
         bottomSpeakerBtn = new VoIpSwitchLayout(context, backgroundProvider);
         bottomVideoBtn = new VoIpSwitchLayout(context, backgroundProvider);
+        bottomVirtualSettingsBtn = createBottomVirtualSettingsButton(context);
         bottomMuteBtn = new VoIpSwitchLayout(context, backgroundProvider);
         bottomEndCallBtn = new VoIPToggleButton(context, 52f) {
             @Override
@@ -1078,19 +1127,62 @@ public class VoIPFragment implements
         bottomVideoBtn.setScaleX(0f);
         bottomVideoBtn.setScaleY(0f);
         bottomVideoBtn.animate().setStartDelay(startDelay + 16).translationY(0).scaleY(1f).scaleX(1f).setDuration(250).start();
+        bottomVirtualSettingsBtn.setTranslationY(AndroidUtilities.dp(100));
+        bottomVirtualSettingsBtn.setScaleX(0f);
+        bottomVirtualSettingsBtn.setScaleY(0f);
+        bottomVirtualSettingsBtn.animate().setStartDelay(startDelay + 28).translationY(0).scaleY(1f).scaleX(1f).setDuration(250).start();
         bottomMuteBtn.setTranslationY(AndroidUtilities.dp(100));
         bottomMuteBtn.setScaleX(0f);
         bottomMuteBtn.setScaleY(0f);
-        bottomMuteBtn.animate().setStartDelay(startDelay + 32).translationY(0).scaleY(1f).scaleX(1f).setDuration(250).start();
+        bottomMuteBtn.animate().setStartDelay(startDelay + 40).translationY(0).scaleY(1f).scaleX(1f).setDuration(250).start();
         bottomEndCallBtn.setTranslationY(AndroidUtilities.dp(100));
         bottomEndCallBtn.setScaleX(0f);
         bottomEndCallBtn.setScaleY(0f);
-        bottomEndCallBtn.animate().setStartDelay(startDelay + 48).translationY(0).scaleY(1f).scaleX(1f).setDuration(250).start();
+        bottomEndCallBtn.animate().setStartDelay(startDelay + 52).translationY(0).scaleY(1f).scaleX(1f).setDuration(250).start();
 
         buttonsLayout.addView(bottomSpeakerBtn);
         buttonsLayout.addView(bottomVideoBtn);
+        buttonsLayout.addView(bottomVirtualSettingsBtn);
         buttonsLayout.addView(bottomMuteBtn);
         buttonsLayout.addView(bottomEndCallBtn);
+
+        virtualCameraControls = new LinearLayout(context);
+        virtualCameraControls.setOrientation(LinearLayout.HORIZONTAL);
+        virtualCameraControls.setGravity(Gravity.CENTER);
+        virtualCameraControls.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(7), AndroidUtilities.dp(8), AndroidUtilities.dp(7));
+        GradientDrawable virtualControlsBackground = new GradientDrawable();
+        virtualControlsBackground.setColor(0xB31A2733);
+        virtualControlsBackground.setCornerRadius(AndroidUtilities.dp(22));
+        virtualControlsBackground.setStroke(Math.max(1, AndroidUtilities.dp(1)), 0x66FFFFFF);
+        virtualCameraControls.setBackground(virtualControlsBackground);
+        TextView previousVirtualVideoButton = createVirtualCameraControlButton(context, "上一个");
+        virtualCameraPausePlayButton = createVirtualCameraControlButton(context, "暂停");
+        TextView nextVirtualVideoButton = createVirtualCameraControlButton(context, "下一个");
+        previousVirtualVideoButton.setOnClickListener(view -> {
+            AndroidUtilities.cancelRunOnUIThread(hideUIRunnable);
+            hideUiRunnableWaiting = false;
+            HuanghunVirtualCameraCapturer.previousVideo();
+        });
+        virtualCameraPausePlayButton.setOnClickListener(view -> {
+            AndroidUtilities.cancelRunOnUIThread(hideUIRunnable);
+            hideUiRunnableWaiting = false;
+            if (HuanghunVirtualCameraCapturer.isPaused()) {
+                HuanghunVirtualCameraCapturer.play();
+            } else {
+                HuanghunVirtualCameraCapturer.pause();
+            }
+            // 播放器在专用纹理线程切换状态，稍后刷新以保证“暂停/播放”文字与实际状态一致。
+            AndroidUtilities.runOnUIThread(this::updateVirtualCameraControls, 50L);
+        });
+        nextVirtualVideoButton.setOnClickListener(view -> {
+            AndroidUtilities.cancelRunOnUIThread(hideUIRunnable);
+            hideUiRunnableWaiting = false;
+            HuanghunVirtualCameraCapturer.nextVideo();
+        });
+        virtualCameraControls.addView(previousVirtualVideoButton, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 38, 0, 0, 0, 5, 0));
+        virtualCameraControls.addView(virtualCameraPausePlayButton, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 38, 0, 0, 0, 5, 0));
+        virtualCameraControls.addView(nextVirtualVideoButton, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 38));
+        virtualCameraControls.setVisibility(View.GONE);
 
         acceptDeclineView = new AcceptDeclineView(context);
         acceptDeclineView.setListener(new AcceptDeclineView.Listener() {
@@ -1145,6 +1237,7 @@ public class VoIPFragment implements
         acceptDeclineView.setScaleY(1.15f);
 
         frameLayout.addView(buttonsLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM));
+        frameLayout.addView(virtualCameraControls, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 52, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, 0, 0, 112));
         int horizontalMargin = isTablet() ? 100 : 27;
         frameLayout.addView(acceptDeclineView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 186, Gravity.BOTTOM, horizontalMargin, 0, horizontalMargin, 0));
 
@@ -1439,16 +1532,19 @@ public class VoIPFragment implements
         callingUserTextureView.renderer.init(VideoCapturerDevice.getEglBase().getEglBaseContext(), new RendererCommon.RendererEvents() {
             @Override
             public void onFirstFrameRendered() {
+                if (firstFrameCallback != null) {
+                    firstFrameCallback.run();
+                    firstFrameCallback = null;
+                }
                 AndroidUtilities.runOnUIThread(() -> updateViewState());
             }
 
             @Override
             public void onFrameResolutionChanged(int videoWidth, int videoHeight, int rotation) {
-                // system PiP aspect ratio follows the remote video
-                AndroidUtilities.runOnUIThread(VoIPPipContent::update);
+
             }
 
-        }, EglBase.CONFIG_PLAIN, new VoIPGlRectDrawer());
+        }, EglBase.CONFIG_PLAIN, new org.telegram.messenger.voip.render.VoIPGlRectDrawer());
 
         callingUserMiniTextureRenderer.init(VideoCapturerDevice.getEglBase().getEglBaseContext(), null);
     }
@@ -1501,7 +1597,6 @@ public class VoIPFragment implements
                     VoIPPiPView.switchingToPip = false;
                     switchingToPip = false;
                     instance = null;
-                    VoIPPipContent.update();
                 }, 200);
             }
         });
@@ -2265,6 +2360,10 @@ public class VoIPFragment implements
         if (currentState == VoIPService.STATE_ESTABLISHED) {
             AndroidUtilities.runOnUIThread(stopAnimatingBgRunnable, 10000);
         }
+
+        if (pipSource != null) {
+            pipSource.invalidateActions();
+        }
     }
 
     private void showUi(boolean show) {
@@ -2687,7 +2786,89 @@ public class VoIPFragment implements
         if (bottomEndCallBtn.getVisibility() == View.VISIBLE) {
             bottomEndCallBtn.animationDelay = animationDelay;
         }
-        updateSpeakerPhoneIcon();
+                updateSpeakerPhoneIcon();
+        updateVirtualCameraControls();
+    }
+    private TextView createBottomVirtualSettingsButton(Context context) {
+        TextView button = new TextView(context);
+        button.setText("虚拟\n设置");
+        button.setTextColor(Color.WHITE);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        button.setTypeface(AndroidUtilities.bold());
+        button.setGravity(Gravity.CENTER);
+        button.setClickable(true);
+        button.setFocusable(true);
+        button.setMinHeight(AndroidUtilities.dp(84));
+        button.setMinWidth(AndroidUtilities.dp(84));
+        button.setLines(2);
+        button.setLineSpacing(AndroidUtilities.dp(1), 1f);
+        button.setContentDescription("虚拟设置，打开通话专区");
+        GradientDrawable background = new GradientDrawable();
+        background.setShape(GradientDrawable.OVAL);
+        background.setColor(0x66FFFFFF);
+        background.setStroke(Math.max(1, AndroidUtilities.dp(1)), 0x88FFFFFF);
+        button.setBackground(background);
+        button.setOnClickListener(view -> {
+            AndroidUtilities.cancelRunOnUIThread(hideUIRunnable);
+            hideUiRunnableWaiting = false;
+            // 通话窗口是覆盖层，不能依赖可能为空或正在销毁的“最后页面”。优先直接使用
+            // 当前主活动的导航容器；仅在异常活动环境中才回退到安全页面。
+            boolean opened = false;
+            if (activity instanceof LaunchActivity && ((LaunchActivity) activity).getActionBarLayout() != null) {
+                opened = ((LaunchActivity) activity).getActionBarLayout().presentFragment(new HuanghunCallSettingsActivity());
+            }
+            if (!opened) {
+                BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
+                if (lastFragment != null) {
+                    opened = lastFragment.presentFragment(new HuanghunCallSettingsActivity());
+                }
+            }
+            if (!opened) {
+                Toast.makeText(context, "无法打开通话专区，请回到主界面后重试", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            // 页面已经进入主导航栈后再缩小覆盖层；通话不结束，设置页不会被全屏通话窗口遮住。
+            AndroidUtilities.runOnUIThread(() -> {
+                if (canSwitchToPip && PipUtils.checkAnyPipPermissions(activity)) {
+                    switchToPip();
+                } else if (windowView != null) {
+                    windowView.finish();
+                }
+            }, 120);
+        });
+        return button;
+    }
+
+    private TextView createVirtualCameraControlButton(Context context, String text) {
+        TextView button = new TextView(context);
+        button.setText(text);
+        button.setTextColor(Color.WHITE);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        button.setTypeface(AndroidUtilities.bold());
+        button.setGravity(Gravity.CENTER);
+        button.setMinWidth(AndroidUtilities.dp(72));
+        button.setContentDescription(text + "通话内置视频");
+        button.setBackground(Theme.createSelectorDrawable(0x33FFFFFF, 1));
+        button.setPadding(AndroidUtilities.dp(12), 0, AndroidUtilities.dp(12), 0);
+        return button;
+    }
+
+    private void updateVirtualCameraControls() {
+        if (virtualCameraControls == null) {
+            return;
+        }
+        VoIPService service = VoIPService.getSharedInstance();
+        boolean visible = service != null
+                && currentUserIsVideo
+                && !service.isScreencast()
+                && NekoConfig.huanghunCallVirtualCameraEnabled.Bool()
+                && HuanghunVirtualCameraCapturer.isActive();
+        virtualCameraControls.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (visible && virtualCameraPausePlayButton != null) {
+            boolean paused = HuanghunVirtualCameraCapturer.isPaused();
+            virtualCameraPausePlayButton.setText(paused ? "播放" : "暂停");
+            virtualCameraPausePlayButton.setContentDescription((paused ? "播放" : "暂停") + "通话内置视频");
+        }
     }
 
     private void setMicrohoneAction(VoIpSwitchLayout bottomButton, VoIPService service, boolean animated) {
@@ -2849,9 +3030,7 @@ public class VoIPFragment implements
             if (!currentUserIsVideo) {
                 if (previewDialog == null) {
                     service.createCaptureDevice(false);
-                    if (!service.isFrontFaceCamera()) {
-                        service.switchCamera();
-                    }
+                    // 服务启动时已经按通话专区的前置或后置默认值创建采集器，不能再反向切换。
                     windowView.setLockOnScreen(true);
                     int[] locVideoButton = new int[2];
                     bottomVideoBtn.getLocationOnScreen(locVideoButton); // asdf
@@ -2908,6 +3087,9 @@ public class VoIPFragment implements
                             return callingUserIsVideo;
                         }
                     };
+                    // 0=手机屏幕、1=前置、2=后置；屏幕页仅预选，仍由用户确认后走官方授权。
+                    int defaultCamera = NekoConfig.huanghunCallDefaultCamera.Int();
+                    previewDialog.setInitialPage(defaultCamera == 2 ? 0 : (defaultCamera == 1 ? 2 : 1));
                     if (lastInsets != null) {
                         previewDialog.setBottomPadding(lastInsets.getSystemWindowInsetBottom());
                     }
@@ -2996,10 +3178,10 @@ public class VoIPFragment implements
         boolean screenOn;
         screenOn = pm.isInteractive();
 
-        final boolean overlay = PipEnvironment.canDrawOverlays(activity);
-        final boolean hasPermissionsToPip = overlay || PipEnvironment.canUseSystemPip(activity);
+        final @PipPermissions int permissions = PipUtils.checkPermissions(activity);
+        final boolean hasPermissionsToPip = permissions > 0;
 
-        if (canSwitchToPip && (VoIPService.getSharedInstance() != null && !VoIPService.getSharedInstance().isConverting()) && overlay) {
+        if (canSwitchToPip && (VoIPService.getSharedInstance() != null && !VoIPService.getSharedInstance().isConverting()) && permissions == PipPermissions.PIP_GRANTED_OVERLAY) {
             int h = instance.windowView.getMeasuredHeight();
             VoIPPiPView.show(instance.activity, instance.currentAccount, instance.windowView.getMeasuredWidth(), h, VoIPPiPView.ANIMATION_ENTER_TYPE_SCALE);
             if (instance.lastInsets != null) {
@@ -3046,6 +3228,15 @@ public class VoIPFragment implements
         dlg.setOnDismissListener(dialog -> windowView.finish());
     }
 
+    @SuppressLint("InlinedApi")
+    private void requestInlinePermissions() {
+        AlertsCreator.createDrawOverlayPermissionDialog(activity, (dialogInterface, i) -> {
+            if (windowView != null) {
+                windowView.finish();
+            }
+        }, true).show();
+    }
+
     public TLRPC.Document replaceEmojiToLottieFrame(CharSequence text, int[] emojiOnly) {
         if (!(text instanceof Spannable)) {
             return null;
@@ -3080,51 +3271,89 @@ public class VoIPFragment implements
     }
 
     private VoIPTextureView pipTextureView;
+    private Runnable firstFrameCallback;
     private boolean windowViewSkipRender;
 
-    /* utils.pip: system PiP shows the remote video in a view owned by VoIPPipContent */
+    @Override
+    public Bitmap pipCreatePrimaryWindowViewBitmap() {
+        if (callingUserTextureView == null || !callingUserTextureView.renderer.isAvailable()) {
+            return null;
+        }
 
-    public View getCallingUserVideoView() {
-        return callingUserTextureView;
+        return callingUserTextureView.renderer.getBitmap();
     }
 
-    public void enterSystemPip(VoIPTextureView view) {
-        pipTextureView = view;
+    @Override
+    public void pipRenderBackground(Canvas canvas) {
+        canvas.drawColor(0xff1b1f23);
+    }
+
+    @Override
+    public View pipCreatePictureInPictureView() {
+        pipTextureView = new VoIPTextureView(activity, false, true, false, false);
+        pipTextureView.renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT);
+        pipTextureView.renderer.setEnableHardwareScaler(true);
+        pipTextureView.renderer.setRotateTextureWithScreen(true);
+        pipTextureView.scaleType = VoIPTextureView.SCALE_TYPE_FIT;
+        pipTextureView.renderer.init(VideoCapturerDevice.getEglBase().getEglBaseContext(), new RendererCommon.RendererEvents() {
+            @Override
+            public void onFirstFrameRendered() {
+                if (firstFrameCallback != null) {
+                    firstFrameCallback.run();
+                    firstFrameCallback = null;
+                }
+            }
+
+            @Override
+            public void onFrameResolutionChanged(int videoWidth, int videoHeight, int rotation) {
+
+            }
+        });
+        if (pipTextureView.backgroundView != null) {
+            pipTextureView.backgroundView.setVisibility(View.GONE);
+        }
+
+        return pipTextureView;
+    }
+
+    @Override
+    public void pipHidePrimaryWindowView(Runnable firstFrameCallback) {
+        this.firstFrameCallback = firstFrameCallback;
+        if (callingUserTextureView != null) {
+            callingUserTextureView.renderer.clearFirstFrame();
+        }
+
         windowViewSkipRender = true;
         updateViewState();
-        try {
-            WindowManager wm = (WindowManager) activity.getSystemService(Context.WINDOW_SERVICE);
-            wm.removeView(windowView);
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-    }
 
-    public void exitSystemPip() {
-        try {
-            if (windowView.getParent() == null) {
-                WindowManager wm = (WindowManager) activity.getSystemService(Context.WINDOW_SERVICE);
-                wm.addView(windowView, windowView.createWindowLayoutParams());
-            }
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-        windowViewSkipRender = false;
-        pipTextureView = null;
-        updateViewState();
+        WindowManager wm = (WindowManager) activity.getSystemService(Context.WINDOW_SERVICE);
+        wm.removeView(windowView);
         windowView.invalidate();
     }
 
-    /** System PiP was closed by the user: drop the call screen, the call goes on. */
-    public void closeWithoutPip() {
-        isFinished = true;
-        callingUserTextureView.renderer.release();
-        currentUserTextureView.renderer.release();
-        callingUserMiniTextureRenderer.release();
-        destroy();
-        windowView.finishImmediate();
-        instance = null;
-        VoIPPipContent.update();
+    @Override
+    public Bitmap pipCreatePictureInPictureViewBitmap() {
+        if (pipTextureView == null || !pipTextureView.renderer.isAvailable()) {
+            return null;
+        }
+
+        return pipTextureView.renderer.getBitmap();
+    }
+
+    @Override
+    public void pipShowPrimaryWindowView(Runnable firstFrameCallback) {
+        this.firstFrameCallback = firstFrameCallback;
+        WindowManager wm = (WindowManager) activity.getSystemService(Context.WINDOW_SERVICE);
+        wm.addView(windowView, windowView.createWindowLayoutParams());
+
+        windowViewSkipRender = false;
+        updateViewState();
+        windowView.invalidate();
+
+        if (pipTextureView != null) {
+            pipTextureView.renderer.release();
+            pipTextureView = null;
+        }
     }
 
     private static class ConferenceParticipantsView extends View {
@@ -3191,27 +3420,6 @@ public class VoIPFragment implements
             canvas.translate(avatarsDrawable.getMaxX() + dp(7), 0);
             text.draw(canvas, 0, height / 2.0f, 0xFFFFFFFF, 1.0f);
             canvas.restore();
-        }
-    }
-
-    /** Predictive back callbacks of the call window, isolated from API 23 class verification. */
-    @androidx.annotation.RequiresApi(api = Build.VERSION_CODES.TIRAMISU)
-    private static final class BackCallbacks {
-        static @androidx.annotation.Nullable Object register(@NonNull View view, @NonNull Runnable onBack) {
-            final android.window.OnBackInvokedDispatcher dispatcher = view.findOnBackInvokedDispatcher();
-            if (dispatcher == null) {
-                return null;
-            }
-            final android.window.OnBackInvokedCallback callback = onBack::run;
-            dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
-            return callback;
-        }
-
-        static void unregister(@NonNull View view, @NonNull Object callback) {
-            final android.window.OnBackInvokedDispatcher dispatcher = view.findOnBackInvokedDispatcher();
-            if (dispatcher != null) {
-                dispatcher.unregisterOnBackInvokedCallback((android.window.OnBackInvokedCallback) callback);
-            }
         }
     }
 }

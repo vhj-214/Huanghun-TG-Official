@@ -16,7 +16,9 @@ import org.telegram.PhoneFormat.PhoneFormat;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
 
-import java.util.Locale;
+import tw.nekomimi.nekogram.helpers.MessageHelper;
+import xyz.nextalone.nagram.helper.LocalPeerColorHelper;
+import xyz.nextalone.nagram.helper.LocalPremiumStatusHelper;
 
 public class UserObject {
 
@@ -48,26 +50,6 @@ public class UserObject {
 
     public static boolean isBot(TLRPC.User user) {
         return user != null && user.bot;
-    }
-
-    @NonNull
-    public static String getBotStatus(TLRPC.User user) {
-        final String username = getPublicUsername(user);
-        if (username != null) {
-            final String lower = username.toLowerCase(Locale.ROOT);
-            if (lower.endsWith("agent")) {
-                return LocaleController.getString(R.string.BotTypeAgent);
-            } else if (lower.endsWith("game")) {
-                return LocaleController.getString(R.string.BotTypeGame);
-            } else if (lower.endsWith("app")) {
-                return LocaleController.getString(R.string.BotTypeApp);
-            } else if (lower.endsWith("ai")) {
-                return LocaleController.getString(R.string.BotTypeAI);
-            } else if (lower.endsWith("gay")) {
-                return LocaleController.getString(R.string.BotTypeNonBinary);
-            }
-        }
-        return LocaleController.getString(R.string.Bot);
     }
 
     public static boolean isReplyUser(long did) {
@@ -137,7 +119,7 @@ public class UserObject {
         } else if (!allowShort && name.length() <= 2) {
             return ContactsController.formatName(user.first_name, user.last_name);
         }
-        return !TextUtils.isEmpty(name) ? name : LocaleController.getString(R.string.HiddenName);
+        return !TextUtils.isEmpty(name) ? MessageHelper.zalgoFilter(name) : LocaleController.getString(R.string.HiddenName);
     }
 
     public static String getForcedFirstName(TLRPC.User user) {
@@ -174,7 +156,11 @@ public class UserObject {
         if (user == null) {
             return null;
         }
-        return getEmojiStatusDocumentId(user.emoji_status);
+        Long server = getEmojiStatusDocumentId(user.emoji_status);
+        if (server != null && server != 0) {
+            return server;
+        }
+        return LocalPremiumStatusHelper.getDocumentId(user);
     }
 
     public static Long getEmojiStatusDocumentId(TLRPC.EmojiStatus emojiStatus) {
@@ -212,17 +198,29 @@ public class UserObject {
     public static int getColorId(TLRPC.User user) {
         if (user == null) return 0;
         if (user.color instanceof TLRPC.TL_peerColor && (user.color.flags & 1) != 0) return user.color.color;
+
+        Integer replace = LocalPeerColorHelper.getColorId(user);
+        if (replace != null) return replace;
+
         return (int) (user.id % 7);
     }
 
     public static long getEmojiId(TLRPC.User user) {
         if (user != null && user.color instanceof TLRPC.TL_peerColor && (user.color.flags & 2) != 0) return user.color.background_emoji_id;
+
+        Long replace = LocalPeerColorHelper.getEmojiId(user);
+        if (replace != null) return replace;
+
         return 0;
     }
 
     public static int getProfileColorId(TLRPC.User user) {
         if (user == null) return 0;
         if (user.profile_color instanceof TLRPC.TL_peerColor && (user.profile_color.flags & 1) != 0) return user.profile_color.color;
+
+        Integer replace = LocalPeerColorHelper.getProfileColorId(user);
+        if (replace != null) return replace;
+
         return -1;
     }
 
@@ -231,6 +229,10 @@ public class UserObject {
             return ((TLRPC.TL_emojiStatusCollectible) user.emoji_status).pattern_document_id;
         }
         if (user != null && user.profile_color != null && (user.profile_color.flags & 2) != 0) return user.profile_color.background_emoji_id;
+
+        Long replace = LocalPeerColorHelper.getProfileEmojiId(user);
+        if (replace != null) return replace;
+
         return 0;
     }
 
@@ -371,11 +373,6 @@ public class UserObject {
 
     public static boolean isBotForum(TLRPC.User user) {
         return user != null && user.bot_forum_view;
-    }
-
-    /** A bot forum's topics are in the sidebar instead of the tabs. */
-    public static boolean isBotForumSidebar(TLRPC.User user) {
-        return isBotForum(user) && user.bot_forum_sidebar;
     }
 
     public static boolean isBotForumWithEditableTopics(int currentAccount, long userId) {

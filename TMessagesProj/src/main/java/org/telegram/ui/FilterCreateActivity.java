@@ -41,8 +41,6 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -64,15 +62,15 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_chatlists;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
+import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.EditEmojiTextCell;
 import org.telegram.ui.Cells.HeaderCell;
+import org.telegram.ui.Cells.PollEditTextCell;
 import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
@@ -86,12 +84,13 @@ import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.CombinedDrawable;
 import org.telegram.ui.Components.CubicBezierInterpolator;
+import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.EditTextCaption;
 import org.telegram.ui.Components.EditTextEmoji;
 import org.telegram.ui.Components.EditTextSuggestionsFix;
 import org.telegram.ui.Components.EmojiView;
 import org.telegram.ui.Components.FolderBottomSheet;
-import org.telegram.ui.Stories.recorder.HintView2;
+import org.telegram.ui.Components.HintView;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.ListView.AdapterWithDiffUtils;
@@ -107,14 +106,16 @@ import org.telegram.ui.Components.UndoView;
 import org.telegram.ui.Components.spoilers.SpoilersTextView;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.Collections;
+
+import tw.nekomimi.nekogram.folder.FolderIconHelper;
+import tw.nekomimi.nekogram.folder.IconSelectorAlert;
 
 public class FilterCreateActivity extends BaseFragment {
 
     private RecyclerListView listView;
     private ListAdapter adapter;
-    private SimpleActionBarDoneButton doneItem;
+    private ActionBarMenuItem doneItem;
     private UndoView undoView;
 
     private int nameRow = -1;
@@ -129,6 +130,7 @@ public class FilterCreateActivity extends BaseFragment {
     private boolean creatingNew;
     private boolean doNotCloseWhenSave;
     private CharSequence newFilterName;
+    private String newFilterEmoticon;
     private boolean newFilterAnimations = true;
     private int newFilterFlags;
     private int newFilterColor;
@@ -143,10 +145,10 @@ public class FilterCreateActivity extends BaseFragment {
 
     private boolean canCreateLink() {
         return (
-            (!TextUtils.isEmpty(newFilterName) || !TextUtils.isEmpty(filter.name)) &&
-            (newFilterFlags & ~(MessagesController.DIALOG_FILTER_FLAG_CHATLIST | MessagesController.DIALOG_FILTER_FLAG_CHATLIST_ADMIN)) == 0 &&
-            newNeverShow.isEmpty() &&
-            !newAlwaysShow.isEmpty()
+                (!TextUtils.isEmpty(newFilterName) || !TextUtils.isEmpty(filter.name)) &&
+                        (newFilterFlags & ~(MessagesController.DIALOG_FILTER_FLAG_CHATLIST | MessagesController.DIALOG_FILTER_FLAG_CHATLIST_ADMIN)) == 0 &&
+                        newNeverShow.isEmpty() &&
+                        !newAlwaysShow.isEmpty()
         );
     }
 
@@ -196,9 +198,14 @@ public class FilterCreateActivity extends BaseFragment {
         filter = dialogFilter;
         if (filter == null) {
             filter = new MessagesController.DialogFilter();
-            filter.id = 2;
-            while (getMessagesController().dialogFiltersById.get(filter.id) != null) {
-                filter.id++;
+            filter.localOnly = getMessagesController().shouldCreateHuanghunLocalFilter();
+            if (filter.localOnly) {
+                filter.id = getMessagesController().getNextHuanghunLocalFilterId();
+            } else {
+                filter.id = 2;
+                while (getMessagesController().dialogFiltersById.get(filter.id) != null) {
+                    filter.id++;
+                }
             }
             filter.name = "";
             filter.color = (int) (Math.random() * 8);
@@ -209,6 +216,7 @@ public class FilterCreateActivity extends BaseFragment {
         newFilterName = new SpannableStringBuilder(filter.name);
         newFilterName = Emoji.replaceEmoji(newFilterName, paint.getFontMetricsInt(), false);
         newFilterName = MessageObject.replaceAnimatedEmoji(newFilterName, filter.entities, paint.getFontMetricsInt());
+        newFilterEmoticon = filter.emoticon;
         newFilterAnimations = !filter.title_noanimate;
         AnimatedEmojiDrawable.toggleAnimations(currentAccount, newFilterAnimations);
         newFilterFlags = filter.flags;
@@ -284,12 +292,12 @@ public class FilterCreateActivity extends BaseFragment {
             AnimatedEmojiDrawable.toggleAnimations(currentAccount, newFilterAnimations);
             checkDoneButton(true);
 
-            if (simpleActionBar != null) {
-                if (simpleActionBar.getTitleTextView() != null) {
-                    simpleActionBar.getTitleTextView().setEmojiCacheType(newFilterAnimations ? AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES : AnimatedEmojiDrawable.CACHE_TYPE_NOANIMATE_FOLDER);
+            if (actionBar != null) {
+                if (actionBar.getTitleTextView() != null) {
+                    actionBar.getTitleTextView().setEmojiCacheType(newFilterAnimations ? AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES : AnimatedEmojiDrawable.CACHE_TYPE_NOANIMATE_FOLDER);
                 }
-                if (simpleActionBar.getTitleTextView2() != null) {
-                    simpleActionBar.getTitleTextView2().setEmojiCacheType(newFilterAnimations ? AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES : AnimatedEmojiDrawable.CACHE_TYPE_NOANIMATE_FOLDER);
+                if (actionBar.getTitleTextView2() != null) {
+                    actionBar.getTitleTextView2().setEmojiCacheType(newFilterAnimations ? AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES : AnimatedEmojiDrawable.CACHE_TYPE_NOANIMATE_FOLDER);
                 }
             }
         }));
@@ -322,11 +330,11 @@ public class FilterCreateActivity extends BaseFragment {
             }
             if (count != newAlwaysShow.size()) {
                 items.add(
-                    ItemInner.asButton(R.drawable.arrow_more, LocaleController.formatPluralString("FilterShowMoreChats", newAlwaysShow.size() - 5), false)
-                        .whenClicked(v -> {
-                            includeExpanded = true;
-                            updateRows();
-                        })
+                        ItemInner.asButton(R.drawable.arrow_more, LocaleController.formatPluralString("FilterShowMoreChats", newAlwaysShow.size() - 5), false)
+                                .whenClicked(v -> {
+                                    includeExpanded = true;
+                                    updateRows();
+                                })
                 );
             }
         }
@@ -350,11 +358,11 @@ public class FilterCreateActivity extends BaseFragment {
                 }
                 if (count != newNeverShow.size()) {
                     items.add(
-                        ItemInner.asButton(R.drawable.arrow_more, LocaleController.formatPluralString("FilterShowMoreChats", newNeverShow.size() - 5), false)
-                            .whenClicked(v -> {
-                                excludeExpanded = true;
-                                updateRows();
-                            })
+                            ItemInner.asButton(R.drawable.arrow_more, LocaleController.formatPluralString("FilterShowMoreChats", newNeverShow.size() - 5), false)
+                                    .whenClicked(v -> {
+                                        excludeExpanded = true;
+                                        updateRows();
+                                    })
                     );
                 }
             }
@@ -401,33 +409,29 @@ public class FilterCreateActivity extends BaseFragment {
     float shiftDp = -5;
 
     @Override
-    protected boolean useSimpleActionBar() {
-        return true;
-    }
-
-    @Override
     public View createView(Context context) {
-        setHasOwnBackground(true);
-        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        actionBar.setAllowOverlayTitle(true);
+        ActionBarMenu menu = actionBar.createMenu();
         if (creatingNew) {
-            simpleActionBar.setTitle(LocaleController.getString(R.string.FilterNew));
+            actionBar.setTitle(LocaleController.getString(R.string.FilterNew));
         } else {
-            Paint.FontMetricsInt fontMetricsInt = simpleActionBar.getTitleFontMetricsInt();
+            Paint.FontMetricsInt fontMetricsInt = actionBar.getTitleFontMetricsInt();
             CharSequence title = filter.name;
             title = Emoji.replaceEmoji(title, fontMetricsInt, false);
             title = MessageObject.replaceAnimatedEmoji(title, filter.entities, fontMetricsInt);
-            simpleActionBar.setTitle(title);
+            actionBar.setTitle(title);
 
-            if (simpleActionBar != null) {
-                if (simpleActionBar.getTitleTextView() != null) {
-                    simpleActionBar.getTitleTextView().setEmojiCacheType(newFilterAnimations ? AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES : AnimatedEmojiDrawable.CACHE_TYPE_NOANIMATE_FOLDER);
+            if (actionBar != null) {
+                if (actionBar.getTitleTextView() != null) {
+                    actionBar.getTitleTextView().setEmojiCacheType(newFilterAnimations ? AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES : AnimatedEmojiDrawable.CACHE_TYPE_NOANIMATE_FOLDER);
                 }
-                if (simpleActionBar.getTitleTextView2() != null) {
-                    simpleActionBar.getTitleTextView2().setEmojiCacheType(newFilterAnimations ? AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES : AnimatedEmojiDrawable.CACHE_TYPE_NOANIMATE_FOLDER);
+                if (actionBar.getTitleTextView2() != null) {
+                    actionBar.getTitleTextView2().setEmojiCacheType(newFilterAnimations ? AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES : AnimatedEmojiDrawable.CACHE_TYPE_NOANIMATE_FOLDER);
                 }
             }
         }
-        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
@@ -439,7 +443,7 @@ public class FilterCreateActivity extends BaseFragment {
                 }
             }
         });
-        doneItem = simpleActionBar.createDoneButton(done_button, LocaleController.getString(creatingNew ? R.string.Create : R.string.Save));
+        doneItem = menu.addItem(done_button, LocaleController.getString(R.string.Save).toUpperCase());
 
         fragmentView = new SizeNotifierFrameLayout(context) {
             @Override
@@ -516,11 +520,7 @@ public class FilterCreateActivity extends BaseFragment {
                         }
 
                         if (child instanceof EmojiView) {
-                            final WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(this);
-                            final int imeHeight = insets != null ? insets.getInsets(WindowInsetsCompat.Type.ime()).bottom : 0;
-                            if (imeHeight > 0 && nameEditTextCell != null && nameEditTextCell.editTextEmoji.emojiExpanded) {
-                                childTop = b - t - imeHeight - dp(200);
-                            } else if (AndroidUtilities.isTablet()) {
+                            if (AndroidUtilities.isTablet()) {
                                 childTop = b - t - height;
                             } else {
                                 childTop = b - t + keyboardSize - height;
@@ -535,6 +535,7 @@ public class FilterCreateActivity extends BaseFragment {
             }
         };
         FrameLayout frameLayout = (FrameLayout) fragmentView;
+        frameLayout.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
 
         listView = new RecyclerListView(context) {
             @Override
@@ -552,9 +553,9 @@ public class FilterCreateActivity extends BaseFragment {
             }
         };
         listView.setSections();
+        actionBar.setAdaptiveBackground(listView);
         listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         listView.setVerticalScrollBarEnabled(false);
-        listView.setSectionsDrawBackground(true);
         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         listView.setAdapter(adapter = new ListAdapter(context));
         listView.setOnItemClickListener((view, position) -> {
@@ -577,7 +578,7 @@ public class FilterCreateActivity extends BaseFragment {
                     fragment.setOnDelete(this::onDelete);
                     presentFragment(fragment);
                 };
-                if (doneItem.isActive()) {
+                if (doneItem.isEnabled()) {
                     save(false, open);
                 } else {
                     open.run();
@@ -632,11 +633,6 @@ public class FilterCreateActivity extends BaseFragment {
         return fragmentView;
     }
 
-    @Override
-    protected RecyclerListView getListViewForSimpleGlass() {
-        return listView;
-    }
-
     public boolean hasAnimatedEmojis(CharSequence cs) {
         if (!(cs instanceof Spanned)) return false;
         Spanned spanned = (Spanned) cs;
@@ -656,7 +652,7 @@ public class FilterCreateActivity extends BaseFragment {
     }
 
     private void onClickCreateLink(View view) {
-        if (creatingNew && doneItem.isActive()) {
+        if (creatingNew && doneItem.getAlpha() > 0) {
             AndroidUtilities.shakeViewSpring(view, shiftDp = -shiftDp);
             BotWebViewVibrationEffect.APP_ERROR.vibrate();
             doNotCloseWhenSave = true;
@@ -695,7 +691,7 @@ public class FilterCreateActivity extends BaseFragment {
                 }
             }
 
-            final int maxCount = getUserConfig().isPremium() ? getMessagesController().config.dialogFiltersChatsLimitPremium.get() : getMessagesController().config.dialogFiltersChatsLimitDefault.get();
+            final int maxCount = getUserConfig().isPremium() ? getMessagesController().dialogFiltersChatsLimitPremium : getMessagesController().dialogFiltersChatsLimitDefault;
             if (peers.size() > maxCount) {
                 showDialog(new LimitReachedBottomSheet(this, getContext(), LimitReachedBottomSheet.TYPE_CHATS_IN_FOLDER, currentAccount, null));
                 return;
@@ -733,27 +729,30 @@ public class FilterCreateActivity extends BaseFragment {
         });
     }
 
-    private HintView2 saveHintView;
+    private HintView saveHintView;
     private void showSaveHint() {
-        if (saveHintView != null && saveHintView.isShowing() || !(fragmentView instanceof FrameLayout)) {
+        if (saveHintView != null && saveHintView.getVisibility() == View.VISIBLE) {
             return;
         }
 
-        final HintView2 hint = saveHintView = new HintView2(getContext(), HintView2.DIRECTION_TOP)
-            .setMultilineText(true)
-            .setDuration(2300)
-            .setHideByTouch(true)
-            .useScale(true)
-            .setInnerPadding(11, 6, 11, 7)
-            // the arrow on the pill of the done button, as the old hint was
-            .setAnchorGap(-AndroidUtilities.dp(10));
-        hint.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), 0);
-        hint.setGlass(getBaseSimpleGlass().factory);
-        hint.setText(LocaleController.getString(R.string.FilterFinishCreating));
-        hint.setOnHiddenListener(() -> AndroidUtilities.removeFromParent(hint));
-        // over the header, under its done button
-        ((FrameLayout) fragmentView).addView(hint, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 150, Gravity.TOP | Gravity.FILL_HORIZONTAL));
-        hint.showForView(doneItem, true);
+        saveHintView = new HintView(getContext(), 6, true) {
+            @Override
+            public void setVisibility(int visibility) {
+                super.setVisibility(visibility);
+                if (visibility != VISIBLE) {
+                    try {
+                        ((ViewGroup) getParent()).removeView(this);
+                    } catch (Exception ignore) {}
+                }
+            }
+        };
+        saveHintView.textView.setMaxWidth(AndroidUtilities.displaySize.x);
+        saveHintView.setExtraTranslationY(AndroidUtilities.dp(-16));
+        saveHintView.setText(LocaleController.getString(R.string.FilterFinishCreating));
+        ViewGroup.MarginLayoutParams params = new ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.rightMargin = AndroidUtilities.dp(3);
+        getParentLayout().getOverlayContainerView().addView(saveHintView, params);
+        saveHintView.showForView(doneItem, true);
     }
 
     public static boolean canAddToFolder(TLRPC.Chat chat) {
@@ -808,7 +807,11 @@ public class FilterCreateActivity extends BaseFragment {
     }
 
     private void deleteFolder(View view) {
-        if (filter != null && filter.isChatlist()) {
+        if (filter != null && getMessagesController().isHuanghunLocalOnlyFilter(filter)) {
+            getMessagesController().removeFilter(filter);
+            getMessagesStorage().deleteDialogFilter(filter);
+            finishFragment();
+        } else if (filter != null && filter.isChatlist()) {
             FolderBottomSheet.showForDeletion(this, filter.id, success -> {
                 finishFragment();
             });
@@ -844,7 +847,7 @@ public class FilterCreateActivity extends BaseFragment {
             showDialog(alertDialog);
             TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
             if (button != null) {
-                ThemeBind.textColor(button, Theme.key_text_RedBold);
+                button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
             }
         }
     }
@@ -944,39 +947,9 @@ public class FilterCreateActivity extends BaseFragment {
             return;
         }
         int flags = newFilterFlags & MessagesController.DIALOG_FILTER_FLAG_ALL_CHATS;
-        String newName = "";
-        if ((flags & MessagesController.DIALOG_FILTER_FLAG_ALL_CHATS) == MessagesController.DIALOG_FILTER_FLAG_ALL_CHATS) {
-            if ((newFilterFlags & MessagesController.DIALOG_FILTER_FLAG_EXCLUDE_READ) != 0) {
-                newName = LocaleController.getString(R.string.FilterNameUnread);
-            } else if ((newFilterFlags & MessagesController.DIALOG_FILTER_FLAG_EXCLUDE_MUTED) != 0) {
-                newName = LocaleController.getString(R.string.FilterNameNonMuted);
-            }
-        } else if ((flags & MessagesController.DIALOG_FILTER_FLAG_CONTACTS) != 0) {
-            flags &=~ MessagesController.DIALOG_FILTER_FLAG_CONTACTS;
-            if (flags == 0) {
-                newName = LocaleController.getString(R.string.FilterContacts);
-            }
-        } else if ((flags & MessagesController.DIALOG_FILTER_FLAG_NON_CONTACTS) != 0) {
-            flags &=~ MessagesController.DIALOG_FILTER_FLAG_NON_CONTACTS;
-            if (flags == 0) {
-                newName = LocaleController.getString(R.string.FilterNonContacts);
-            }
-        } else if ((flags & MessagesController.DIALOG_FILTER_FLAG_GROUPS) != 0) {
-            flags &=~ MessagesController.DIALOG_FILTER_FLAG_GROUPS;
-            if (flags == 0) {
-                newName = LocaleController.getString(R.string.FilterGroups);
-            }
-        } else if ((flags & MessagesController.DIALOG_FILTER_FLAG_BOTS) != 0) {
-            flags &=~ MessagesController.DIALOG_FILTER_FLAG_BOTS;
-            if (flags == 0) {
-                newName = LocaleController.getString(R.string.FilterBots);
-            }
-        } else if ((flags & MessagesController.DIALOG_FILTER_FLAG_CHANNELS) != 0) {
-            flags &=~ MessagesController.DIALOG_FILTER_FLAG_CHANNELS;
-            if (flags == 0) {
-                newName = LocaleController.getString(R.string.FilterChannels);
-            }
-        }
+        var result = FolderIconHelper.getEmoticonFromFlags(flags);
+        String newName = result.first;
+        String newEmoticon = result.second;
         if (newName != null && newName.length() > MAX_NAME_LENGTH) {
             newName = "";
         }
@@ -984,6 +957,7 @@ public class FilterCreateActivity extends BaseFragment {
         if (folderTagsHeader != null) {
             folderTagsHeader.setPreviewText(AnimatedEmojiSpan.cloneSpans(newFilterName, -1, folderTagsHeader.getPreviewTextPaint().getFontMetricsInt(), .5f), false);
         }
+        newFilterEmoticon = newEmoticon;
         RecyclerView.ViewHolder holder = listView.findViewHolderForAdapterPosition(nameRow);
         if (holder != null) {
             adapter.onViewAttachedToWindow(holder);
@@ -991,7 +965,7 @@ public class FilterCreateActivity extends BaseFragment {
     }
 
     private boolean checkDiscard(boolean invoked) {
-        if (doneItem.isActive()) {
+        if (doneItem.getAlpha() == 1.0f) {
             if (invoked) {
                 final AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
                 if (creatingNew) {
@@ -1051,7 +1025,7 @@ public class FilterCreateActivity extends BaseFragment {
         showDialog(alertDialog);
         TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
         if (button != null) {
-            ThemeBind.textColor(button, Theme.key_text_RedBold);
+            button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
         }
     }
 
@@ -1063,11 +1037,11 @@ public class FilterCreateActivity extends BaseFragment {
         save(true, () -> {
             if (doNotCloseWhenSave) {
                 doNotCloseWhenSave = false;
-                final Paint.FontMetricsInt fontMetricsInt = simpleActionBar.getTitleFontMetricsInt();
+                final Paint.FontMetricsInt fontMetricsInt = actionBar.getTitleFontMetricsInt();
                 CharSequence title = filter.name;
                 title = Emoji.replaceEmoji(title, fontMetricsInt, false);
                 title = MessageObject.replaceAnimatedEmoji(title, filter.entities, fontMetricsInt);
-                simpleActionBar.setTitleAnimated(title, true, 220);
+                actionBar.setTitleAnimated(title, true, 220);
                 return;
             }
             finishFragment();
@@ -1077,7 +1051,7 @@ public class FilterCreateActivity extends BaseFragment {
     private void save(boolean progress, Runnable after) {
         final CharSequence[] parsedTitle = new CharSequence[] { newFilterName };
         final ArrayList<TLRPC.MessageEntity> entities = getMediaDataController().getEntities(parsedTitle, false);
-        saveFilterToServer(filter, newFilterFlags, parsedTitle[0].toString(), entities, !newFilterAnimations, newFilterColor, newAlwaysShow, newNeverShow, newPinned, creatingNew, false, hasUserChanged, true, progress, this, () -> {
+        saveFilterToServer(filter, newFilterFlags, newFilterEmoticon, parsedTitle[0].toString(), entities, !newFilterAnimations, newFilterColor, newAlwaysShow, newNeverShow, newPinned, creatingNew, false, hasUserChanged, true, progress, this, () -> {
 
             hasUserChanged = false;
             creatingNew = false;
@@ -1092,7 +1066,7 @@ public class FilterCreateActivity extends BaseFragment {
         });
     }
 
-    private static void processAddFilter(MessagesController.DialogFilter filter, int newFilterFlags, String newFilterName, ArrayList<TLRPC.MessageEntity> newFilterNameEntities, boolean newFilterNoanimate, int newFilterColor, ArrayList<Long> newAlwaysShow, ArrayList<Long> newNeverShow, boolean creatingNew, boolean atBegin, boolean hasUserChanged, boolean resetUnreadCounter, BaseFragment fragment, Runnable onFinish) {
+    private static void processAddFilter(MessagesController.DialogFilter filter, int newFilterFlags, String newFilterEmoticon, String newFilterName, ArrayList<TLRPC.MessageEntity> newFilterNameEntities, boolean newFilterNoanimate, int newFilterColor, ArrayList<Long> newAlwaysShow, ArrayList<Long> newNeverShow, boolean creatingNew, boolean atBegin, boolean hasUserChanged, boolean resetUnreadCounter, BaseFragment fragment, Runnable onFinish) {
         if (filter.flags != newFilterFlags || hasUserChanged) {
             filter.pendingUnreadCount = -1;
             if (resetUnreadCounter) {
@@ -1101,12 +1075,16 @@ public class FilterCreateActivity extends BaseFragment {
         }
         filter.flags = newFilterFlags;
         filter.name = newFilterName;
+        filter.emoticon = newFilterEmoticon;
         filter.entities = newFilterNameEntities;
         filter.color = newFilterColor;
         filter.neverShow = newNeverShow;
         filter.alwaysShow = newAlwaysShow;
         filter.title_noanimate = newFilterNoanimate;
         if (creatingNew) {
+            if (filter.localOnly) {
+                fragment.getMessagesController().markHuanghunLocalOnlyFilter(filter);
+            }
             fragment.getMessagesController().addFilter(filter, atBegin);
         } else {
             fragment.getMessagesController().onFilterUpdate(filter);
@@ -1125,7 +1103,7 @@ public class FilterCreateActivity extends BaseFragment {
         }
     }
 
-    public static void saveFilterToServer(MessagesController.DialogFilter filter, int newFilterFlags, String newFilterName, ArrayList<TLRPC.MessageEntity> newFilterNameEntities, boolean newFilterNoanimate, int newFilterColor, ArrayList<Long> newAlwaysShow, ArrayList<Long> newNeverShow, LongSparseIntArray newPinned, boolean creatingNew, boolean atBegin, boolean hasUserChanged, boolean resetUnreadCounter, boolean progress, BaseFragment fragment, Runnable onFinish) {
+    public static void saveFilterToServer(MessagesController.DialogFilter filter, int newFilterFlags, String newFilterEmoticon, String newFilterName, ArrayList<TLRPC.MessageEntity> newFilterNameEntities, boolean newFilterNoanimate, int newFilterColor, ArrayList<Long> newAlwaysShow, ArrayList<Long> newNeverShow, LongSparseIntArray newPinned, boolean creatingNew, boolean atBegin, boolean hasUserChanged, boolean resetUnreadCounter, boolean progress, BaseFragment fragment, Runnable onFinish) {
         if (fragment == null || fragment.getParentActivity() == null) {
             return;
         }
@@ -1153,6 +1131,10 @@ public class FilterCreateActivity extends BaseFragment {
         req.filter.title = new TLRPC.TL_textWithEntities();
         req.filter.title.text = newFilterName;
         req.filter.title.entities = newFilterNameEntities;
+        if (newFilterEmoticon != null) {
+            req.filter.emoticon = newFilterEmoticon;
+            req.filter.flags |= ConnectionsManager.FileTypeVideo;
+        }
         req.filter.title_noanimate = newFilterNoanimate;
         if (newFilterColor < 0) {
             req.filter.flags &=~ 134217728;
@@ -1162,6 +1144,22 @@ public class FilterCreateActivity extends BaseFragment {
             req.filter.color = newFilterColor;
         }
         MessagesController messagesController = fragment.getMessagesController();
+        if (filter.localOnly || messagesController.isHuanghunLocalOnlyFilter(filter)) {
+            filter.localOnly = true;
+            // Local-only folders do not send a network request.  The progress
+            // dialog is still created above for the shared save path, so it
+            // must be dismissed before completing locally; otherwise the UI
+            // remains blocked until the activity is recreated.
+            if (progressDialog != null) {
+                try {
+                    progressDialog.dismiss();
+                } catch (Exception e) {
+                    FileLog.e(e);
+                }
+            }
+            processAddFilter(filter, newFilterFlags, newFilterEmoticon, newFilterName, newFilterNameEntities, newFilterNoanimate, newFilterColor, newAlwaysShow, newNeverShow, creatingNew, atBegin, hasUserChanged, resetUnreadCounter, fragment, onFinish);
+            return;
+        }
         ArrayList<Long> pinArray = new ArrayList<>();
         if (newPinned.size() != 0) {
             for (int a = 0, N = newPinned.size(); a < N; a++) {
@@ -1236,13 +1234,17 @@ public class FilterCreateActivity extends BaseFragment {
                 } catch (Exception e) {
                     FileLog.e(e);
                 }
-                processAddFilter(filter, newFilterFlags, newFilterName, newFilterNameEntities, newFilterNoanimate, newFilterColor, newAlwaysShow, newNeverShow, creatingNew, atBegin, hasUserChanged, resetUnreadCounter, fragment, onFinish);
+                if (error != null) {
+                    BulletinFactory.showError(error);
+                    return;
+                }
+                processAddFilter(filter, newFilterFlags, newFilterEmoticon, newFilterName, newFilterNameEntities, newFilterNoanimate, newFilterColor, newAlwaysShow, newNeverShow, creatingNew, atBegin, hasUserChanged, resetUnreadCounter, fragment, onFinish);
             } else if (onFinish != null) {
                 onFinish.run();
             }
         }));
         if (!progress) {
-            processAddFilter(filter, newFilterFlags, newFilterName, newFilterNameEntities, newFilterNoanimate, newFilterColor, newAlwaysShow, newNeverShow, creatingNew, atBegin, hasUserChanged, resetUnreadCounter, fragment, null);
+            processAddFilter(filter, newFilterFlags, newFilterEmoticon, newFilterName, newFilterNameEntities, newFilterNoanimate, newFilterColor, newAlwaysShow, newNeverShow, creatingNew, atBegin, hasUserChanged, resetUnreadCounter, fragment, null);
         }
     }
 
@@ -1280,6 +1282,9 @@ public class FilterCreateActivity extends BaseFragment {
         if (!TextUtils.equals(filter.name, newFilterName)) {
             return true;
         }
+        if (!TextUtils.equals(filter.emoticon, newFilterEmoticon)) {
+            return true;
+        }
         if (filter.flags != newFilterFlags) {
             return true;
         }
@@ -1294,7 +1299,17 @@ public class FilterCreateActivity extends BaseFragment {
                 enabled = hasChanges();
             }
         }
-        doneItem.setActive(enabled, animated);
+        if (doneItem.isEnabled() == enabled) {
+            return;
+        }
+        doneItem.setEnabled(enabled);
+        if (animated) {
+            doneItem.animate().alpha(enabled ? 1.0f : 0.0f).scaleX(enabled ? 1.0f : 0.0f).scaleY(enabled ? 1.0f : 0.0f).setDuration(180).start();
+        } else {
+            doneItem.setAlpha(enabled ? 1.0f : 0.0f);
+            doneItem.setScaleX(enabled ? 1.0f : 0.0f);
+            doneItem.setScaleY(enabled ? 1.0f : 0.0f);
+        }
     }
 
     private static final int VIEW_TYPE_HEADER = 0;
@@ -1427,18 +1442,18 @@ public class FilterCreateActivity extends BaseFragment {
             }
             if (viewType == VIEW_TYPE_CHAT) {
                 return (
-                    did == other.did &&
-                    TextUtils.equals(chatType, other.chatType) &&
-                    flags == other.flags
+                        did == other.did &&
+                                TextUtils.equals(chatType, other.chatType) &&
+                                flags == other.flags
                 );
             }
             if (viewType == VIEW_TYPE_LINK) {
                 return (
-                    link == other.link ||
-                    TextUtils.equals(link.url, other.link.url) &&
-                    link.revoked == other.link.revoked &&
-                    TextUtils.equals(link.title, other.link.title) &&
-                    link.peers.size() == other.link.peers.size()
+                        link == other.link ||
+                                TextUtils.equals(link.url, other.link.url) &&
+                                        link.revoked == other.link.revoked &&
+                                        TextUtils.equals(link.title, other.link.title) &&
+                                        link.peers.size() == other.link.peers.size()
                 );
             }
             return true;
@@ -1494,8 +1509,13 @@ public class FilterCreateActivity extends BaseFragment {
                             return AnimatedEmojiDrawable.CACHE_TYPE_TOGGLEABLE_EDIT;
                         }
                     };
+                    cell.setOnChangeIcon(mContext, view1 -> IconSelectorAlert.show(FilterCreateActivity.this, (emoticon) -> {
+                        newFilterEmoticon = emoticon;
+                        ((EditEmojiTextCell) view1.getParent()).setIcon(FolderIconHelper.getTabIcon(newFilterEmoticon), newFilterEmoticon);
+                        checkDoneButton(true);
+                    }));
+                    cell.setIcon(FolderIconHelper.getTabIcon(newFilterEmoticon), newFilterEmoticon);
                     cell.setAllowEntities(false);
-                    cell.setAllowEmojiSearch(true);
                     cell.editTextEmoji.getEditText().setEmojiColor(getThemedColor(Theme.key_featuredStickers_addButton));
                     cell.editTextEmoji.setEmojiViewCacheType(AnimatedEmojiDrawable.CACHE_TYPE_TOGGLEABLE_EDIT);
                     cell.editTextEmoji.setText(newFilterName);
@@ -1519,11 +1539,7 @@ public class FilterCreateActivity extends BaseFragment {
                                 if (nameHeaderCell != null) {
                                     nameHeaderCell.rightTextView.setText(hasAnimatedEmojis(newFilterName) ? LocaleController.getString(newFilterAnimations ? R.string.FilterNameAnimationsDisable : R.string.FilterNameAnimationsEnable) : null);
                                 }
-                                if (creatingNew && TextUtils.isEmpty(newFilterName)) {
-                                    simpleActionBar.setTitle(LocaleController.getString(R.string.FilterNew));
-                                } else {
-                                    simpleActionBar.setTitle(AnimatedEmojiSpan.cloneSpans(newFilterName, -1, simpleActionBar.getTitleFontMetricsInt()));
-                                }
+                                actionBar.setTitle(AnimatedEmojiSpan.cloneSpans(newFilterName, -1, actionBar.getTitleFontMetricsInt()));
                             }
                             checkDoneButton(true);
                         }
@@ -1731,21 +1747,53 @@ public class FilterCreateActivity extends BaseFragment {
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
-        ThemeDescription.ThemeDescriptionDelegate themeDelegate = this::themeDelegateThemeColors;
+        ThemeDescription.ThemeDescriptionDelegate themeDelegate = () -> {
+            if (listView != null) {
+                int count = listView.getChildCount();
+                for (int a = 0; a < count; a++) {
+                    View child = listView.getChildAt(a);
+                    if (child instanceof UserCell) {
+                        ((UserCell) child).update(0);
+                    }
+                }
+            }
+        };
 
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{HeaderCell.class, TextCell.class, UserCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
+        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundGray));
 
 //        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
+        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
 
+        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
 
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, Theme.dividerPaint, null, null, Theme.key_divider));
 
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{HeaderCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueHeader));
 
+        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKTAG, new Class[]{TextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKTAG, new Class[]{TextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_text_RedRegular));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKTAG, new Class[]{TextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueText4));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKTAG, new Class[]{TextCell.class}, new String[]{"ImageView"}, null, null, null, Theme.key_switchTrackChecked));
 
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText4));
 
+        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{UserCell.class}, new String[]{"adminTextView"}, null, null, null, Theme.key_profile_creatorIcon));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{UserCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayIcon));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{UserCell.class}, new String[]{"nameTextView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{UserCell.class}, new String[]{"statusColor"}, null, null, themeDelegate, Theme.key_windowBackgroundWhiteGrayText));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{UserCell.class}, new String[]{"statusOnlineColor"}, null, null, themeDelegate, Theme.key_windowBackgroundWhiteBlueText));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{UserCell.class}, null, Theme.avatarDrawables, null, Theme.key_avatar_text));
+        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, themeDelegate, Theme.key_avatar_backgroundRed));
+        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, themeDelegate, Theme.key_avatar_backgroundOrange));
+        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, themeDelegate, Theme.key_avatar_backgroundViolet));
+        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, themeDelegate, Theme.key_avatar_backgroundGreen));
+        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, themeDelegate, Theme.key_avatar_backgroundCyan));
+        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, themeDelegate, Theme.key_avatar_backgroundBlue));
+        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, themeDelegate, Theme.key_avatar_backgroundPink));
 
         return themeDescriptions;
     }
@@ -1770,8 +1818,8 @@ public class FilterCreateActivity extends BaseFragment {
         }
 
         public void setRed(boolean red) {
-            ThemeBind.colorFilter(imageView, red ? Theme.key_text_RedBold : Theme.key_windowBackgroundWhiteBlueText2, PorterDuff.Mode.MULTIPLY);
-            ThemeBind.textColor(textView, red ? Theme.key_text_RedRegular : Theme.key_windowBackgroundWhiteBlueText4);
+            imageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(red ? Theme.key_text_RedBold : Theme.key_windowBackgroundWhiteBlueText2), PorterDuff.Mode.MULTIPLY));
+            textView.setTextColor(Theme.getColor(red ? Theme.key_text_RedRegular : Theme.key_windowBackgroundWhiteBlueText4));
         }
 
         private int lastIconResId;
@@ -1819,8 +1867,8 @@ public class FilterCreateActivity extends BaseFragment {
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             super.onMeasure(
-                MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(dp(48), MeasureSpec.EXACTLY)
+                    MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(dp(48), MeasureSpec.EXACTLY)
             );
         }
     }
@@ -1832,7 +1880,7 @@ public class FilterCreateActivity extends BaseFragment {
             super(context);
 
             textView = new TextView(context);
-            ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteBlueText4);
+            textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4));
             textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
             textView.setText(LocaleController.getString(R.string.CreateNewLink));
             textView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
@@ -1842,8 +1890,8 @@ public class FilterCreateActivity extends BaseFragment {
             imageView = new ImageView(context);
             Drawable drawable1 = context.getResources().getDrawable(R.drawable.poll_add_circle);
             Drawable drawable2 = context.getResources().getDrawable(R.drawable.poll_add_plus);
-            ThemeBind.drawableColorFilter(this, drawable1, Theme.key_featuredStickers_addButton, PorterDuff.Mode.MULTIPLY);
-            ThemeBind.drawableColorFilter(this, drawable2, Theme.key_checkboxCheck, PorterDuff.Mode.MULTIPLY);
+            drawable1.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_featuredStickers_addButton), PorterDuff.Mode.MULTIPLY));
+            drawable2.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_checkboxCheck), PorterDuff.Mode.MULTIPLY));
             imageView.setImageDrawable(new CombinedDrawable(drawable1, drawable2));
             imageView.setScaleType(ImageView.ScaleType.CENTER);
             addView(imageView, LayoutHelper.createFrame(32, 32, Gravity.CENTER_VERTICAL | (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT), LocaleController.isRTL ? 0 : 16, 0, LocaleController.isRTL ? 16 : 0, 0));
@@ -1883,7 +1931,7 @@ public class FilterCreateActivity extends BaseFragment {
         }
     }
 
-    private static class LinkCell extends FrameLayout implements Theme.Colorable {
+    private static class LinkCell extends FrameLayout {
 
         private BaseFragment fragment;
         private int currentAccount;
@@ -1910,22 +1958,22 @@ public class FilterCreateActivity extends BaseFragment {
 
             titleTextView = new AnimatedTextView(context, true, true, false);
             titleTextView.setTextSize(AndroidUtilities.dp(15.66f));
-            ThemeBind.textColor(titleTextView, Theme.key_windowBackgroundWhiteBlackText);
+            titleTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
             titleTextView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
             titleTextView.setEllipsizeByGradient(true);
             addView(titleTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT,  20, Gravity.TOP | Gravity.FILL_HORIZONTAL, LocaleController.isRTL ? 56 : 64, 10.33f, LocaleController.isRTL ? 64 : 56, 0));
 
             subtitleTextView = new AnimatedTextView(context, false, false, false);
             subtitleTextView.setTextSize(AndroidUtilities.dp(13));
-            ThemeBind.textColor(subtitleTextView, Theme.key_windowBackgroundWhiteGrayText2);
+            subtitleTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2));
             subtitleTextView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
             addView(subtitleTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 16, Gravity.TOP | Gravity.FILL_HORIZONTAL, LocaleController.isRTL ? 56 : 64, 33.33f, LocaleController.isRTL ? 64 : 56, 0));
 
             optionsIcon = new ImageView(context);
             optionsIcon.setImageDrawable(getContext().getResources().getDrawable(R.drawable.ic_ab_other));
             optionsIcon.setScaleType(ImageView.ScaleType.CENTER);
-            ThemeBind.selectorBackground(optionsIcon, Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector)), null, ThemeBind.of(Theme.key_listSelector));
-            ThemeBind.colorFilter(optionsIcon, Theme.key_stickers_menu, PorterDuff.Mode.SRC_IN);
+            optionsIcon.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector)));
+            optionsIcon.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_stickers_menu), PorterDuff.Mode.SRC_IN));
             optionsIcon.setOnClickListener(e -> options());
             optionsIcon.setContentDescription(LocaleController.getString(R.string.AccDescrMoreOptions));
             addView(optionsIcon, LayoutHelper.createFrame(40, 40, Gravity.CENTER_VERTICAL | (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT), LocaleController.isRTL ? 8 : 4, 4, LocaleController.isRTL ? 4 : 8, 4));
@@ -2123,19 +2171,7 @@ public class FilterCreateActivity extends BaseFragment {
                 (lastInvite != null && TextUtils.isEmpty(lastInvite.title) ? "\n\n" + lastInvite.url : "")
             );
         }
-    
-        @Override
-        public void updateColors() {
-            try {
-                paint.setColor(Theme.getColor(Theme.key_featuredStickers_addButton));
-                revokedPaint.setColor(Theme.getColor(Theme.key_color_red));
-                invalidate();
-        
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-        }
-}
+    }
 
     public static void hideNew(int type) {
         MessagesController.getGlobalMainSettings().edit().putBoolean("n_" + type, true).apply();
@@ -2238,19 +2274,6 @@ public class FilterCreateActivity extends BaseFragment {
 
         public void setColor(int color) {
             this.color = color;
-            hasColorKey = false;
-        }
-
-        private boolean hasColorKey;
-        private int colorKey;
-        private Theme.ResourcesProvider colorResourcesProvider;
-
-        /** same as setColor(Theme.getColor(key, resourcesProvider)), but the color is read on every draw */
-        public void setColorKey(int key, Theme.ResourcesProvider resourcesProvider) {
-            this.color = Theme.getColor(key, resourcesProvider);
-            this.colorKey = key;
-            this.colorResourcesProvider = resourcesProvider;
-            hasColorKey = true;
         }
 
         private CharSequence text = "NEW";
@@ -2284,9 +2307,6 @@ public class FilterCreateActivity extends BaseFragment {
 
             final float alpha = usePaintAlpha ? paint.getAlpha() / 255.0f : 1.0f;
 
-            if (hasColorKey) {
-                this.color = Theme.getColor(colorKey, colorResourcesProvider);
-            }
             int color = this.color;
             if (color == 0) {
                 color = paint.getColor();
@@ -2360,7 +2380,7 @@ public class FilterCreateActivity extends BaseFragment {
         if (showedUpdateBulletin) {
             return;
         }
-        
+
         if (filter != null && filter.isChatlist() && filter.isMyChatlist()) {
             showedUpdateBulletin = true;
             showBulletinOnResume = () -> {
@@ -2380,24 +2400,6 @@ public class FilterCreateActivity extends BaseFragment {
     }
 
     public static class FilterInvitesBottomSheet extends BottomSheetWithRecyclerListView {
-
-        private int themedNavigationBarColor;
-
-        @Override
-        public void onThemeColorsChanged() {
-            super.onThemeColorsChanged();
-            try {
-                if (navBarColor == themedNavigationBarColor) {
-                    final int color = Theme.getColor(Theme.key_dialogBackground);
-                    if (color != navBarColor) {
-                        fixNavigationBar(color);
-                        themedNavigationBarColor = navBarColor;
-                    }
-                }
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-        }
 
         public static void show(BaseFragment fragment, MessagesController.DialogFilter filter, Runnable onLoaded) {
             long start = System.currentTimeMillis();
@@ -2446,11 +2448,10 @@ public class FilterCreateActivity extends BaseFragment {
             actionBar.setTitle(getTitle());
 
             fixNavigationBar(Theme.getColor(Theme.key_dialogBackground));
-            themedNavigationBarColor = navBarColor;
 
             button = new TextView(getContext());
             button.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-            ThemeBind.textColor(button, Theme.key_featuredStickers_buttonText);
+            button.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
             button.setTypeface(AndroidUtilities.bold());
             button.setBackground(Theme.AdaptiveRipple.filledRectByKey(Theme.key_featuredStickers_addButton, 8));
             button.setText(LocaleController.getString(R.string.FolderLinkShareButton));
@@ -2585,7 +2586,7 @@ public class FilterCreateActivity extends BaseFragment {
                     View view;
                     if (viewType == VIEW_TYPE_CREATE_LINK) {
                         view = new CreateLinkCell(getContext());
-                        ThemeBind.backgroundColor(view, Theme.key_dialogBackground);
+                        view.setBackgroundColor(Theme.getColor(Theme.key_dialogBackground));
                     } else if (viewType == VIEW_TYPE_LINK) {
                         view = new LinkCell(getContext(), null, currentAccount, filter.id) {
                             @Override
@@ -2617,10 +2618,10 @@ public class FilterCreateActivity extends BaseFragment {
                                 updateRows(true);
                             }
                         };
-                        ThemeBind.backgroundColor(view, Theme.key_dialogBackground);
+                        view.setBackgroundColor(Theme.getColor(Theme.key_dialogBackground));
                     } else if (viewType == VIEW_TYPE_SHADOW_TEXT || viewType == VIEW_TYPE_SHADOW) {
                         view = new TextInfoPrivacyCell(getContext());
-                        ThemeBind.backgroundColor(view, Theme.key_windowBackgroundGray);
+                        view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
                     } else {
                         view = new HeaderView(getContext());
 //                        TextView textView = new TextView(getContext());
@@ -2686,13 +2687,13 @@ public class FilterCreateActivity extends BaseFragment {
                 imageView.setScaleType(ImageView.ScaleType.CENTER);
                 imageView.setImageResource(R.drawable.msg_limit_links);
                 imageView.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN));
-                ThemeBind.fillBackground(imageView, Theme.createRoundRectDrawable(dp(22), Theme.getColor(Theme.key_featuredStickers_addButton)), ThemeBind.of(Theme.key_featuredStickers_addButton));
+                imageView.setBackground(Theme.createRoundRectDrawable(dp(22), Theme.getColor(Theme.key_featuredStickers_addButton)));
                 addView(imageView, LayoutHelper.createFrame(54, 44, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 22, 0, 0));
 
                 titleView = new SpoilersTextView(context);
                 titleView.setTypeface(AndroidUtilities.bold());
                 titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
-                ThemeBind.textColor(titleView, Theme.key_dialogTextBlack);
+                titleView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
                 titleView.setGravity(Gravity.CENTER_HORIZONTAL);
                 titleView.setText(getTitle(titleView));
                 titleView.cacheType = filter != null && filter.title_noanimate ? AnimatedEmojiDrawable.CACHE_TYPE_NOANIMATE_FOLDER : AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES;
@@ -2706,13 +2707,13 @@ public class FilterCreateActivity extends BaseFragment {
                 subtitleView.setLines(2);
                 subtitleView.setGravity(Gravity.CENTER_HORIZONTAL);
                 subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-                ThemeBind.textColor(subtitleView, Theme.key_dialogTextBlack);
+                subtitleView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
                 addView(subtitleView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 30, 117, 30, 0));
 
                 closeImageView = new ImageView(context);
                 closeImageView.setScaleType(ImageView.ScaleType.CENTER);
                 closeImageView.setImageResource(R.drawable.msg_close);
-                ThemeBind.colorFilter(closeImageView, Theme.key_windowBackgroundWhiteGrayText5, PorterDuff.Mode.MULTIPLY);
+                closeImageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText5), PorterDuff.Mode.MULTIPLY));
                 closeImageView.setOnClickListener(e -> dismiss());
                 addView(closeImageView, LayoutHelper.createFrame(48, 48, Gravity.RIGHT | Gravity.TOP, 0, -4, 2, 0));
             }
@@ -2720,8 +2721,8 @@ public class FilterCreateActivity extends BaseFragment {
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 super.onMeasure(
-                    MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(dp(171), MeasureSpec.EXACTLY)
+                        MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(dp(171), MeasureSpec.EXACTLY)
                 );
             }
         }
@@ -2830,7 +2831,7 @@ public class FilterCreateActivity extends BaseFragment {
 
             noTag = new TextView(getContext());
             noTag.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-            ThemeBind.textColor(noTag, Theme.key_windowBackgroundWhiteGrayText2, FilterCreateActivity.this.getResourceProvider());
+            noTag.setTextColor(FilterCreateActivity.this.getThemedColor(Theme.key_windowBackgroundWhiteGrayText2));
             noTag.setText(LocaleController.getString(getUserConfig().isPremium() ? R.string.FolderTagNoColor : R.string.FolderTagNoColorPremium));
             noTag.setGravity(Gravity.RIGHT);
             addView(noTag, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.TOP, padding, 16.66f, padding, bottomMargin));
@@ -2905,9 +2906,9 @@ public class FilterCreateActivity extends BaseFragment {
                 }
             };
             rightTextView.setGravity(LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT);
-            ThemeBind.textColor(rightTextView, Theme.key_windowBackgroundWhiteBlueHeader, resourcesProvider);
+            rightTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueHeader, resourcesProvider));
             rightTextView.setTextSize(dpf2(15));
-            addView(rightTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.TOP, 22, 17, 22, 0));
+            addView(rightTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.TOP, 22, -20, 22, 0));
             ScaleStateListAnimator.apply(rightTextView, 0.04f, 1.2f);
         }
     }
@@ -2916,104 +2917,12 @@ public class FilterCreateActivity extends BaseFragment {
     public boolean isSupportEdgeToEdge() {
         return true;
     }
-
     @Override
     public void onInsets(int left, int top, int right, int bottom) {
+        listView.setPadding(0, 0, 0, bottom);
+        listView.setClipToPadding(false);
         if (undoView != null) {
             undoView.setTranslationY(-bottom);
         }
-        if (fragmentView != null && nameEditTextCell != null && nameEditTextCell.editTextEmoji.isPopupShowing()) {
-            fragmentView.requestLayout();
-        }
-    }
-
-    @Override
-    public void onThemeColorsChanged() {
-        try {
-            super.onThemeColorsChanged();
-            updateUserCellStatusColors();
-            updateNameEmojiColor();
-            themeDelegateThemeColors();
-
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-    }
-
-    private int themedNameEmojiColor;
-
-    private void updateNameEmojiColor() {
-        try {
-            if (nameEditTextCell == null || nameEditTextCell.editTextEmoji == null || nameEditTextCell.editTextEmoji.getEditText() == null) {
-                return;
-            }
-            final int color = getThemedColor(Theme.key_featuredStickers_addButton);
-            if (color != themedNameEmojiColor) {
-                themedNameEmojiColor = color;
-                nameEditTextCell.editTextEmoji.getEditText().setEmojiColor(color);
-            }
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-    }
-
-    private int themedStatusColor, themedStatusOnlineColor;
-
-    private void updateUserCellStatusColors() {
-        try {
-            if (listView == null) {
-                return;
-            }
-            final int statusColor = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText);
-            final int statusOnlineColor = Theme.getColor(Theme.key_telegram_color_text);
-            if (statusColor == themedStatusColor && statusOnlineColor == themedStatusOnlineColor) {
-                return;
-            }
-            themedStatusColor = statusColor;
-            themedStatusOnlineColor = statusOnlineColor;
-            for (int list = 0; list < 4; list++) {
-                final int count = list == 0 ? listView.getChildCount() : list == 1 ? listView.getHiddenChildCount() : list == 2 ? listView.getCachedChildCount() : listView.getAttachedScrapChildCount();
-                for (int a = 0; a < count; a++) {
-                    final View child = list == 0 ? listView.getChildAt(a) : list == 1 ? listView.getHiddenChildAt(a) : list == 2 ? listView.getCachedChildAt(a) : listView.getAttachedScrapChildAt(a);
-                    if (child instanceof UserCell) {
-                        ((UserCell) child).setStatusColors(statusColor, statusOnlineColor);
-                        if (list != 0) {
-                            ((UserCell) child).update(0);
-                        }
-                    }
-                }
-            }
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-    }
-
-    private void themeDelegateThemeColors() {
-    }
-
-    /** theme editor: colors this page shows (former ThemeDescription keys) */
-    @Override
-    public void addThemeColorKeys(HashSet<Integer> keys) {
-        super.addThemeColorKeys(keys);
-        keys.add(Theme.key_avatar_backgroundPink);
-        keys.add(Theme.key_avatar_backgroundBlue);
-        keys.add(Theme.key_avatar_backgroundCyan);
-        keys.add(Theme.key_avatar_backgroundGreen);
-        keys.add(Theme.key_avatar_backgroundViolet);
-        keys.add(Theme.key_avatar_backgroundOrange);
-        keys.add(Theme.key_avatar_backgroundRed);
-        keys.add(Theme.key_avatar_text);
-        keys.add(Theme.key_windowBackgroundWhiteGrayText);
-        keys.add(Theme.key_windowBackgroundWhiteBlackText);
-        keys.add(Theme.key_windowBackgroundWhiteGrayIcon);
-        keys.add(Theme.key_profile_creatorIcon);
-        keys.add(Theme.key_windowBackgroundWhiteGrayText4);
-        keys.add(Theme.key_windowBackgroundWhiteBlueHeader);
-        keys.add(Theme.key_divider);
-        keys.add(Theme.key_listSelector);
-        keys.add(Theme.key_actionBarDefaultSelector);
-        keys.add(Theme.key_actionBarDefaultTitle);
-        keys.add(Theme.key_actionBarDefaultIcon);
-        keys.add(Theme.key_actionBarDefault);
     }
 }

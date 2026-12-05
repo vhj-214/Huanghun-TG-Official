@@ -2,13 +2,14 @@ package org.telegram.ui.Components;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
 
-import android.graphics.PorterDuff;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.text.Editable;
 import android.text.TextPaint;
 import android.view.GestureDetector;
@@ -23,12 +24,17 @@ import android.widget.EditText;
 import android.widget.ImageView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.view.GestureDetectorCompat;
 
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
+import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
+import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
+import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider;
+
+import tw.nekomimi.nekogram.NekoConfig;
 
 public class CustomPhoneKeyboardView extends ViewGroup {
     public final static int KEYBOARD_HEIGHT_DP = 230;
@@ -38,6 +44,9 @@ public class CustomPhoneKeyboardView extends ViewGroup {
     private final ImageView backButton;
     private EditText editText;
     private final View[] views = new View[12];
+    private final BlurredBackgroundDrawable[] glassDrawables = new BlurredBackgroundDrawable[12];
+    private BlurredBackgroundDrawableViewFactory glassFactory;
+    private boolean glassEnabled;
 
     private View viewToFindFocus;
 
@@ -48,7 +57,7 @@ public class CustomPhoneKeyboardView extends ViewGroup {
         if (editText == null || editText.length() == 0 && !dispatchBackWhenEmpty) return;
 
         try {
-            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+            if (!NekoConfig.disableVibration.Bool()) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
             playSoundEffect(SoundEffectConstants.CLICK);
         } catch (Exception ignore) {}
         editText.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL));
@@ -113,7 +122,7 @@ public class CustomPhoneKeyboardView extends ViewGroup {
                 if (editText == null) return;
 
                 try {
-                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                    if (!NekoConfig.disableVibration.Bool()) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
                 } catch (Exception ignore) {}
                 if (editText instanceof EditTextBoldCursor) {
                     ((EditTextBoldCursor) editText).setTextWatchersSuppressed(true, false);
@@ -154,7 +163,7 @@ public class CustomPhoneKeyboardView extends ViewGroup {
             }
         };
         backButton.setImageResource(R.drawable.msg_clear_input);
-        ThemeBind.colorFilter(backButton, Theme.key_windowBackgroundWhiteBlackText, PorterDuff.Mode.SRC_ATOP);
+        backButton.setColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
         int pad = dp(11);
         backButton.setPadding(pad, pad, pad, pad);
         backButton.setOnClickListener(v -> {});
@@ -164,7 +173,7 @@ public class CustomPhoneKeyboardView extends ViewGroup {
             final View v = views[a];
             if (v == null) continue;
             ScaleStateListAnimator.apply(v, 0.02f, 1.2f);
-            setButtonBackground(v, a);
+            v.setBackground(getButtonDrawable(a));
         }
     }
 
@@ -252,12 +261,16 @@ public class CustomPhoneKeyboardView extends ViewGroup {
     }
 
     private static Drawable getButtonDrawable(int index) {
+        return getButtonDrawable(index, false);
+    }
+
+    private static Drawable getButtonDrawable(int index, boolean glass) {
         final boolean isTop = index < 3;        // 0 1 2
         final boolean isLeft = index % 3 == 0;  // 0 3 6 9
         final boolean isRight = index % 3 == 2; // 2 5 8 11
         final boolean isBottom = index > 8;     // 9 10 11
 
-        final int defaultColor = Theme.getColor(Theme.key_listSelector);
+        final int defaultColor = glass ? Color.TRANSPARENT : Theme.getColor(Theme.key_listSelector);
         final int pressedColor = ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_listSelector), 30);
 
         return Theme.createSimpleSelectorRoundRectDrawable(
@@ -268,35 +281,50 @@ public class CustomPhoneKeyboardView extends ViewGroup {
             defaultColor, pressedColor, pressedColor);
     }
 
-    // background recolored in place on theme changes (content: listSelector, ripple: listSelector with alpha 30)
-    private static void setButtonBackground(View v, int index) {
-        ThemeBind.selectorBackground(v, getButtonDrawable(index), ThemeBind.of(Theme.key_listSelector), ThemeBind.alpha(Theme.key_listSelector, 30));
+    /** Optional wallpaper material; all existing callers retain the opaque selector. */
+    public void setGlassBackground(@Nullable BlurredBackgroundDrawableViewFactory factory,
+                                   @Nullable BlurredBackgroundColorProvider provider) {
+        glassEnabled = factory != null;
+        if (factory != null && glassFactory != factory) {
+            glassFactory = factory;
+            for (int i = 0; i < views.length; i++) {
+                if (views[i] == null) continue;
+                boolean isTop = i < 3, isLeft = i % 3 == 0;
+                boolean isRight = i % 3 == 2, isBottom = i > 8;
+                BlurredBackgroundDrawable drawable = factory.create(views[i], provider);
+                drawable.setRadius(dp(isLeft && isTop ? 24 : 12),
+                        dp(isRight && isTop ? 24 : 12),
+                        dp(isRight && isBottom ? 24 : 12),
+                        dp(isLeft && isBottom ? 24 : 12));
+                drawable.setHasPadding(false);
+                drawable.setStrokeWidth(0, 0);
+                glassDrawables[i] = drawable;
+            }
+        }
+        updateColors();
     }
 
-    private int lastBackButtonColor, lastButtonsSelectorColor;
-
-    // called from LoginActivity.updateColors (every theme frame): recolor in place, no allocations
-    public void updateColors() {
-        final int backColor = Theme.getColor(Theme.key_windowBackgroundWhiteBlackText);
-        if (backColor != lastBackButtonColor || backButton.getColorFilter() == null) {
-            lastBackButtonColor = backColor;
-            backButton.setColorFilter(backColor, PorterDuff.Mode.SRC_ATOP);
+    private void updateButtonBackground(int index) {
+        View view = views[index];
+        BlurredBackgroundDrawable glass = glassEnabled ? glassDrawables[index] : null;
+        Drawable background = getButtonDrawable(index, glass != null);
+        if (glass != null) {
+            glass.updateColors();
+            background = new LayerDrawable(new Drawable[]{glass, background});
         }
-        final int defaultColor = Theme.getColor(Theme.key_listSelector);
-        final int pressedColor = ColorUtils.setAlphaComponent(defaultColor, 30);
-        final boolean selectorChanged = defaultColor != lastButtonsSelectorColor;
-        lastButtonsSelectorColor = defaultColor;
+        // Background padding must not move the backspace icon (originally dp11).
+        int left = view.getPaddingLeft(), top = view.getPaddingTop();
+        int right = view.getPaddingRight(), bottom = view.getPaddingBottom();
+        view.setBackground(background);
+        view.setPadding(left, top, right, bottom);
+    }
+
+    public void updateColors() {
+        backButton.setColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
         for (int a = 0; a < views.length; a++) {
             View v = views[a];
             if (v != null) {
-                if (v.getBackground() != null) {
-                    if (selectorChanged) {
-                        Theme.setSelectorDrawableColor(v.getBackground(), defaultColor, false);
-                        Theme.setSelectorDrawableColor(v.getBackground(), pressedColor, true);
-                    }
-                } else {
-                    setButtonBackground(v, a);
-                }
+                updateButtonBackground(a);
 
                 if (v instanceof NumberButtonView) {
                     ((NumberButtonView) v).updateColors();
@@ -305,7 +333,7 @@ public class CustomPhoneKeyboardView extends ViewGroup {
         }
     }
 
-    private final static class NumberButtonView extends View implements Theme.Colorable {
+    private final static class NumberButtonView extends View {
         private final TextPaint numberTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint symbolsTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final String mNumber;
@@ -320,18 +348,12 @@ public class CustomPhoneKeyboardView extends ViewGroup {
             numberTextPaint.setTextSize(dp(24));
             symbolsTextPaint.setTextSize(dp(14));
 
-            applyColors();
+            updateColors();
         }
 
-        private void applyColors() {
+        private void updateColors() {
             numberTextPaint.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
             symbolsTextPaint.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText));
-        }
-
-        @Override
-        public void updateColors() {
-            applyColors();
-            invalidate();
         }
 
         @Override

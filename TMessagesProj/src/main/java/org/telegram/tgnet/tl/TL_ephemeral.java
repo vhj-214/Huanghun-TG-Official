@@ -60,27 +60,7 @@ public class TL_ephemeral {
 
     /* Ephemeral Message */
 
-    public static abstract class EphemeralMessage extends TLObject {
-        public int flags;
-        public boolean out;
-        public boolean welcome;
-        public boolean invert_media;
-        public boolean noforwards;
-        public int id;
-        public TLRPC.Peer from_id;
-        public TLRPC.Peer peer_id;
-        public long receiver_id;
-        public int top_msg_id;
-        public int date;
-        public String message;
-        public ArrayList<TLRPC.MessageEntity> entities;
-        public TLRPC.MessageMedia media;
-        public TLRPC.ReplyMarkup reply_markup;
-        public TLRPC.MessageReplyHeader reply_to;
-        public TL_iv.RichMessage rich_message;
-        public long chat_instance;
-        public int anchor_msg_id;
-        public long via_bot_id; // custom
+    public static abstract class EphemeralMessage extends TLRPC.EphemeralMessage {
 
         public static EphemeralMessage TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
             return TLdeserialize(EphemeralMessage.class, fromConstructor(constructor), stream, constructor, exception);

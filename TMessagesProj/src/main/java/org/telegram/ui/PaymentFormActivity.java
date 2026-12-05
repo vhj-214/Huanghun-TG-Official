@@ -73,15 +73,6 @@ import androidx.dynamicanimation.animation.FloatValueHolder;
 import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
 
-import com.google.android.gms.common.api.Status;
-import com.google.android.gms.tasks.Task;
-import com.google.android.gms.wallet.AutoResolveHelper;
-import com.google.android.gms.wallet.IsReadyToPayRequest;
-import com.google.android.gms.wallet.PaymentData;
-import com.google.android.gms.wallet.PaymentDataRequest;
-import com.google.android.gms.wallet.PaymentsClient;
-import com.google.android.gms.wallet.Wallet;
-import com.google.android.gms.wallet.WalletConstants;
 import com.stripe.android.Stripe;
 import com.stripe.android.TokenCallback;
 import com.stripe.android.exception.APIConnectionException;
@@ -126,7 +117,6 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.EditTextSettingsCell;
 import org.telegram.ui.Cells.HeaderCell;
@@ -158,7 +148,6 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
@@ -168,6 +157,8 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Scanner;
+
+import tw.nekomimi.nekogram.NekoConfig;
 
 public class PaymentFormActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
     private final static List<String> WEBVIEW_PROTOCOLS = Arrays.asList(
@@ -219,8 +210,6 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
     private HashMap<String, String> countriesMap = new HashMap<>();
     private HashMap<String, String> codesMap = new HashMap<>();
     private HashMap<String, String> phoneFormatMap = new HashMap<>();
-
-    private PaymentsClient paymentsClient;
 
     private EditTextBoldCursor[] inputFields;
     private RadioCell[] radioCells;
@@ -501,7 +490,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
     private void setDelegate(PaymentFormActivityDelegate paymentFormActivityDelegate) {
         delegate = paymentFormActivityDelegate;
     }
-    
+
     public void setResourcesProvider(Theme.ResourcesProvider provider) {
         resourcesProvider = provider;
     }
@@ -692,7 +681,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
 
         fragmentView = new FrameLayout(context);
         FrameLayout frameLayout = (FrameLayout) fragmentView;
-        ThemeBind.backgroundColor(fragmentView, Theme.key_windowBackgroundGray, getResourceProvider());
+        fragmentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
 
         scrollView = new ScrollView(context);
         scrollView.setFillViewport(true);
@@ -732,7 +721,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
             for (int a = 0; a < FIELDS_COUNT_ADDRESS; a++) {
                 if (a == FIELD_STREET1) {
                     headerCell[0] = new HeaderCell(context, resourcesProvider);
-                    ThemeBind.backgroundColor(headerCell[0], Theme.key_windowBackgroundWhite, getResourceProvider());
+                    headerCell[0].setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     headerCell[0].setText(LocaleController.getString(R.string.PaymentShippingAddress));
                     linearLayout2.addView(headerCell[0], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 } else if (a == FIELD_NAME) {
@@ -740,7 +729,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                     linearLayout2.addView(sectionCell[0], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
                     headerCell[1] = new HeaderCell(context, resourcesProvider);
-                    ThemeBind.backgroundColor(headerCell[1], Theme.key_windowBackgroundWhite, getResourceProvider());
+                    headerCell[1].setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     headerCell[1].setText(LocaleController.getString(R.string.PaymentShippingReceiver));
                     linearLayout2.addView(headerCell[1], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 }
@@ -750,14 +739,14 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                     container.setClipChildren(false);
                     ((LinearLayout) container).setOrientation(LinearLayout.HORIZONTAL);
                     linearLayout2.addView(container, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 50));
-                    ThemeBind.backgroundColor(container, Theme.key_windowBackgroundWhite, getResourceProvider());
+                    container.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                 } else if (a == FIELD_PHONE) {
                     container = (ViewGroup) inputFields[FIELD_PHONECODE].getParent();
                 } else {
                     container = new FrameLayout(context);
                     container.setClipChildren(false);
                     linearLayout2.addView(container, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 50));
-                    ThemeBind.backgroundColor(container, Theme.key_windowBackgroundWhite, getResourceProvider());
+                    container.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
 
                     boolean allowDivider = a != FIELD_POSTCODE;
                     if (allowDivider) {
@@ -774,7 +763,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                                 canvas.drawLine(LocaleController.isRTL ? 0 : AndroidUtilities.dp(20), getMeasuredHeight() - 1, getMeasuredWidth() - (LocaleController.isRTL ? AndroidUtilities.dp(20) : 0), getMeasuredHeight() - 1, Theme.dividerPaint);
                             }
                         };
-                        ThemeBind.backgroundColor(divider, Theme.key_windowBackgroundWhite, getResourceProvider());
+                        divider.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                         dividers.add(divider);
                         container.addView(divider, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1, Gravity.LEFT | Gravity.BOTTOM));
                     }
@@ -787,10 +776,10 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 }
                 inputFields[a].setTag(a);
                 inputFields[a].setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-                ThemeBind.hintTextColor(inputFields[a], Theme.key_windowBackgroundWhiteHintText, getResourceProvider());
-                ThemeBind.textColor(inputFields[a], Theme.key_windowBackgroundWhiteBlackText, getResourceProvider());
+                inputFields[a].setHintTextColor(getThemedColor(Theme.key_windowBackgroundWhiteHintText));
+                inputFields[a].setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
                 inputFields[a].setBackgroundDrawable(null);
-                ThemeBind.cursorColor(inputFields[a], Theme.key_windowBackgroundWhiteBlackText, getResourceProvider());
+                inputFields[a].setCursorColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
                 inputFields[a].setCursorSize(AndroidUtilities.dp(20));
                 inputFields[a].setCursorWidth(1.5f);
                 if (a == FIELD_COUNTRY) {
@@ -877,7 +866,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 if (a == FIELD_PHONECODE) {
                     textView = new TextView(context);
                     textView.setText("+");
-                    ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteBlackText, getResourceProvider());
+                    textView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
                     textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
                     container.addView(textView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 21, 12, 0, 6));
 
@@ -1077,7 +1066,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                         }
 
                         bottomCell[1] = new TextInfoPrivacyCell(context, resourcesProvider);
-                        ThemeBind.themedBackground(bottomCell[1], context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow);
+                        bottomCell[1].setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
                         linearLayout2.addView(bottomCell[1], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                         if (paymentForm.invoice.email_to_provider && paymentForm.invoice.phone_to_provider) {
                             bottomCell[1].setText(LocaleController.formatString("PaymentPhoneEmailToProvider", R.string.PaymentPhoneEmailToProvider, providerName));
@@ -1092,7 +1081,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                     }
 
                     checkCell1 = new TextCheckCell(context, resourcesProvider);
-                    ThemeBind.selectorBackground(checkCell1, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                    checkCell1.setBackgroundDrawable(Theme.getSelectorDrawable(true));
                     checkCell1.setTextAndCheck(LocaleController.getString(R.string.PaymentShippingSave), saveShippingInfo, false);
                     linearLayout2.addView(checkCell1, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                     checkCell1.setOnClickListener(v -> {
@@ -1101,7 +1090,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                     });
 
                     bottomCell[0] = new TextInfoPrivacyCell(context, resourcesProvider);
-                    ThemeBind.themedBackground(bottomCell[0], context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow);
+                    bottomCell[0].setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
                     bottomCell[0].setText(LocaleController.getString(R.string.PaymentShippingSaveInfo));
                     linearLayout2.addView(bottomCell[0], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 }
@@ -1187,11 +1176,11 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 }
             }
             if (isWebView || paymentFormMethod != null) {
-                if (googlePayPublicKey != null || googlePayParameters != null) {
+                /*if (googlePayPublicKey != null || googlePayParameters != null) {
                     initGooglePay(context);
                 }
                 createGooglePayButton(context);
-                linearLayout2.addView(googlePayContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 50));
+                linearLayout2.addView(googlePayContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 50));*/
 
                 webviewLoading = true;
                 showEditDoneProgress(true, true);
@@ -1299,7 +1288,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 linearLayout2.addView(sectionCell[2], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
                 checkCell1 = new TextCheckCell(context, resourcesProvider);
-                ThemeBind.selectorBackground(checkCell1, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                checkCell1.setBackgroundDrawable(Theme.getSelectorDrawable(true));
                 checkCell1.setTextAndCheck(LocaleController.getString(R.string.PaymentCardSavePaymentInformation), saveCardInfo, false);
                 linearLayout2.addView(checkCell1, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 checkCell1.setOnClickListener(v -> {
@@ -1308,7 +1297,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 });
 
                 bottomCell[0] = new TextInfoPrivacyCell(context, resourcesProvider);
-                ThemeBind.themedBackground(bottomCell[0], context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow);
+                bottomCell[0].setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
                 updateSavePaymentField();
                 linearLayout2.addView(bottomCell[0], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             } else {
@@ -1353,12 +1342,12 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 for (int a = 0; a < FIELDS_COUNT_CARD; a++) {
                     if (a == FIELD_CARD) {
                         headerCell[0] = new HeaderCell(context, resourcesProvider);
-                        ThemeBind.backgroundColor(headerCell[0], Theme.key_windowBackgroundWhite, getResourceProvider());
+                        headerCell[0].setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                         headerCell[0].setText(LocaleController.getString(R.string.PaymentCardTitle));
                         linearLayout2.addView(headerCell[0], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                     } else if (a == FIELD_CARD_COUNTRY) {
                         headerCell[1] = new HeaderCell(context, resourcesProvider);
-                        ThemeBind.backgroundColor(headerCell[1], Theme.key_windowBackgroundWhite, getResourceProvider());
+                        headerCell[1].setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                         headerCell[1].setText(LocaleController.getString(R.string.PaymentBillingAddress));
                         linearLayout2.addView(headerCell[1], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                     }
@@ -1366,17 +1355,17 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                     boolean allowDivider = a != FIELD_CVV && a != FIELD_CARD_POSTCODE && !(a == FIELD_CARD_COUNTRY && !need_card_postcode);
                     ViewGroup container = new FrameLayout(context);
                     container.setClipChildren(false);
-                    ThemeBind.backgroundColor(container, Theme.key_windowBackgroundWhite, getResourceProvider());
+                    container.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     linearLayout2.addView(container, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 50));
 
                     View.OnTouchListener onTouchListener = null;
                     inputFields[a] = new EditTextBoldCursor(context);
                     inputFields[a].setTag(a);
                     inputFields[a].setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-                    ThemeBind.hintTextColor(inputFields[a], Theme.key_windowBackgroundWhiteHintText, getResourceProvider());
-                    ThemeBind.textColor(inputFields[a], Theme.key_windowBackgroundWhiteBlackText, getResourceProvider());
+                    inputFields[a].setHintTextColor(getThemedColor(Theme.key_windowBackgroundWhiteHintText));
+                    inputFields[a].setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
                     inputFields[a].setBackgroundDrawable(null);
-                    ThemeBind.cursorColor(inputFields[a], Theme.key_windowBackgroundWhiteBlackText, getResourceProvider());
+                    inputFields[a].setCursorColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
                     inputFields[a].setCursorSize(AndroidUtilities.dp(20));
                     inputFields[a].setCursorWidth(1.5f);
                     if (a == FIELD_CVV) {
@@ -1558,7 +1547,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                                     if (builder.length() == maxLength) {
                                         inputFields[FIELD_EXPIRE_DATE].requestFocus();
                                     }
-                                    ThemeBind.textColor(phoneField, Theme.key_windowBackgroundWhiteBlackText, PaymentFormActivity.this.getResourceProvider());
+                                    phoneField.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
                                     for (int a = 0; a < builder.length(); a++) {
                                         if (a < hint.length()) {
                                             if (hint.charAt(a) == ' ') {
@@ -1639,7 +1628,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                                     }
                                 }
                                 ignoreOnCardChange = true;
-                                ThemeBind.textColor(inputFields[FIELD_EXPIRE_DATE], Theme.key_windowBackgroundWhiteBlackText, PaymentFormActivity.this.getResourceProvider());
+                                inputFields[FIELD_EXPIRE_DATE].setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
                                 if (builder.length() > 4) {
                                     builder.setLength(4);
                                 }
@@ -1662,13 +1651,13 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                                         int currentYear = bypass ? 2022 : rightNow.get(Calendar.YEAR);
                                         int currentMonth = bypass ? 1 : rightNow.get(Calendar.MONTH) + 1;
                                         if (year < currentYear || year == currentYear && month < currentMonth) {
-                                            ThemeBind.textColor(inputFields[FIELD_EXPIRE_DATE], Theme.key_text_RedRegular, PaymentFormActivity.this.getResourceProvider());
+                                            inputFields[FIELD_EXPIRE_DATE].setTextColor(getThemedColor(Theme.key_text_RedRegular));
                                             isError = true;
                                         }
                                     } else {
                                         int value = Utilities.parseInt(args[0]);
                                         if (value > 12 || value == 0) {
-                                            ThemeBind.textColor(inputFields[FIELD_EXPIRE_DATE], Theme.key_text_RedRegular, PaymentFormActivity.this.getResourceProvider());
+                                            inputFields[FIELD_EXPIRE_DATE].setTextColor(getThemedColor(Theme.key_text_RedRegular));
                                             isError = true;
                                         }
                                     }
@@ -1682,7 +1671,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                                     } else if (builder.length() == 2) {
                                         int value = Utilities.parseInt(builder.toString());
                                         if (value > 12 || value == 0) {
-                                            ThemeBind.textColor(inputFields[FIELD_EXPIRE_DATE], Theme.key_text_RedRegular, PaymentFormActivity.this.getResourceProvider());
+                                            inputFields[FIELD_EXPIRE_DATE].setTextColor(getThemedColor(Theme.key_text_RedRegular));
                                             isError = true;
                                         }
                                         start++;
@@ -1739,7 +1728,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                         linearLayout2.addView(sectionCell[2], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
                         checkCell1 = new TextCheckCell(context, resourcesProvider);
-                        ThemeBind.selectorBackground(checkCell1, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                        checkCell1.setBackgroundDrawable(Theme.getSelectorDrawable(true));
                         checkCell1.setTextAndCheck(LocaleController.getString(R.string.PaymentCardSavePaymentInformation), saveCardInfo, false);
                         linearLayout2.addView(checkCell1, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                         checkCell1.setOnClickListener(v -> {
@@ -1748,12 +1737,12 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                         });
 
                         bottomCell[0] = new TextInfoPrivacyCell(context, resourcesProvider);
-                        ThemeBind.themedBackground(bottomCell[0], context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow);
+                        bottomCell[0].setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
                         updateSavePaymentField();
                         linearLayout2.addView(bottomCell[0], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                     } else if (a == FIELD_CARD) {
-                        createGooglePayButton(context);
-                        container.addView(googlePayContainer, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL | (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT), 0, 0, 4, 0));
+                        //createGooglePayButton(context);
+                        //container.addView(googlePayContainer, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL | (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT), 0, 0, 4, 0));
                     }
 
                     if (allowDivider) {
@@ -1763,7 +1752,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                                 canvas.drawLine(LocaleController.isRTL ? 0 : AndroidUtilities.dp(20), getMeasuredHeight() - 1, getMeasuredWidth() - (LocaleController.isRTL ? AndroidUtilities.dp(20) : 0), getMeasuredHeight() - 1, Theme.dividerPaint);
                             }
                         };
-                        ThemeBind.backgroundColor(divider, Theme.key_windowBackgroundWhite, getResourceProvider());
+                        divider.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                         dividers.add(divider);
                         container.addView(divider, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1, Gravity.LEFT | Gravity.BOTTOM));
                     }
@@ -1789,7 +1778,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 TLRPC.TL_shippingOption shippingOption = requestedInfo.shipping_options.get(a);
                 radioCells[a] = new RadioCell(context);
                 radioCells[a].setTag(a);
-                ThemeBind.selectorBackground(radioCells[a], Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                radioCells[a].setBackgroundDrawable(Theme.getSelectorDrawable(true));
                 radioCells[a].setText(String.format("%s - %s", getTotalPriceString(shippingOption.prices), shippingOption.title), a == 0, a != count - 1);
                 radioCells[a].setOnClickListener(v -> {
                     int num = (Integer) v.getTag();
@@ -1800,14 +1789,14 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 linearLayout2.addView(radioCells[a]);
             }
             bottomCell[0] = new TextInfoPrivacyCell(context, resourcesProvider);
-            ThemeBind.themedBackground(bottomCell[0], context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow);
+            bottomCell[0].setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
             linearLayout2.addView(bottomCell[0], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         } else if (currentStep == STEP_CONFIRM_PASSWORD) {
             inputFields = new EditTextBoldCursor[FIELDS_COUNT_SAVEDCARD];
             for (int a = 0; a < FIELDS_COUNT_SAVEDCARD; a++) {
                 if (a == FIELD_SAVEDCARD) {
                     headerCell[0] = new HeaderCell(context, resourcesProvider);
-                    ThemeBind.backgroundColor(headerCell[0], Theme.key_windowBackgroundWhite, getResourceProvider());
+                    headerCell[0].setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     headerCell[0].setText(LocaleController.getString(R.string.PaymentCardTitle));
                     linearLayout2.addView(headerCell[0], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 }
@@ -1815,7 +1804,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 ViewGroup container = new FrameLayout(context);
                 container.setClipChildren(false);
                 linearLayout2.addView(container, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 50));
-                ThemeBind.backgroundColor(container, Theme.key_windowBackgroundWhite, getResourceProvider());
+                container.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
 
                 boolean allowDivider = a != FIELD_SAVEDPASSWORD;
                 if (allowDivider) {
@@ -1832,7 +1821,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                             canvas.drawLine(LocaleController.isRTL ? 0 : AndroidUtilities.dp(20), getMeasuredHeight() - 1, getMeasuredWidth() - (LocaleController.isRTL ? AndroidUtilities.dp(20) : 0), getMeasuredHeight() - 1, Theme.dividerPaint);
                         }
                     };
-                    ThemeBind.backgroundColor(divider, Theme.key_windowBackgroundWhite, getResourceProvider());
+                    divider.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     dividers.add(divider);
                     container.addView(divider, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1, Gravity.LEFT | Gravity.BOTTOM));
                 }
@@ -1840,10 +1829,10 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 inputFields[a] = new EditTextBoldCursor(context);
                 inputFields[a].setTag(a);
                 inputFields[a].setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-                ThemeBind.hintTextColor(inputFields[a], Theme.key_windowBackgroundWhiteHintText, getResourceProvider());
-                ThemeBind.textColor(inputFields[a], Theme.key_windowBackgroundWhiteBlackText, getResourceProvider());
+                inputFields[a].setHintTextColor(getThemedColor(Theme.key_windowBackgroundWhiteHintText));
+                inputFields[a].setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
                 inputFields[a].setBackgroundDrawable(null);
-                ThemeBind.cursorColor(inputFields[a], Theme.key_windowBackgroundWhiteBlackText, getResourceProvider());
+                inputFields[a].setCursorColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
                 inputFields[a].setCursorSize(AndroidUtilities.dp(20));
                 inputFields[a].setCursorWidth(1.5f);
                 if (a == FIELD_SAVEDCARD) {
@@ -1878,11 +1867,11 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 if (a == FIELD_SAVEDPASSWORD) {
                     bottomCell[0] = new TextInfoPrivacyCell(context, resourcesProvider);
                     bottomCell[0].setText(LocaleController.formatString("PaymentConfirmationMessage", R.string.PaymentConfirmationMessage, savedCredentialsCard == null ? "" : savedCredentialsCard.title));
-                    ThemeBind.themedBackground(bottomCell[0], context, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow);
+                    bottomCell[0].setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow));
                     linearLayout2.addView(bottomCell[0], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
                     settingsCell[0] = new TextSettingsCell(context, resourcesProvider);
-                    ThemeBind.selectorBackground(settingsCell[0], Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                    settingsCell[0].setBackgroundDrawable(Theme.getSelectorDrawable(true));
                     settingsCell[0].setText(LocaleController.getString(R.string.PaymentConfirmationNewCard), false);
                     linearLayout2.addView(settingsCell[0], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                     settingsCell[0].setOnClickListener(v -> {
@@ -1891,13 +1880,13 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                     });
 
                     bottomCell[1] = new TextInfoPrivacyCell(context, resourcesProvider);
-                    ThemeBind.themedBackground(bottomCell[1], context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow);
+                    bottomCell[1].setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
                     linearLayout2.addView(bottomCell[1], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 }
             }
         } else if (currentStep == STEP_CHECKOUT || currentStep == STEP_RECEIPT) {
             paymentInfoCell = new PaymentInfoCell(context);
-            ThemeBind.backgroundColor(paymentInfoCell, Theme.key_windowBackgroundWhite, getResourceProvider());
+            paymentInfoCell.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
             if (messageObject != null) {
                 paymentInfoCell.setInvoice((TLRPC.TL_messageMediaInvoice) messageObject.messageOwner.media, currentBotName);
             } else if (paymentReceipt != null) {
@@ -1920,27 +1909,27 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 TLRPC.TL_labeledPrice price = prices.get(a);
 
                 TextPriceCell priceCell = new TextPriceCell(context);
-                ThemeBind.backgroundColor(priceCell, Theme.key_windowBackgroundWhite, getResourceProvider());
+                priceCell.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                 priceCell.setTextAndValue(price.label, LocaleController.getInstance().formatCurrencyString(price.amount, paymentForm.invoice.currency), false);
                 linearLayout2.addView(priceCell);
             }
 
             if (currentStep == STEP_RECEIPT && tipAmount != null) {
                 TextPriceCell priceCell = new TextPriceCell(context);
-                ThemeBind.backgroundColor(priceCell, Theme.key_windowBackgroundWhite, getResourceProvider());
+                priceCell.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                 priceCell.setTextAndValue(LocaleController.getString(R.string.PaymentTip), LocaleController.getInstance().formatCurrencyString(tipAmount, paymentForm.invoice.currency), false);
                 linearLayout2.addView(priceCell);
             }
 
             totalCell = new TextPriceCell(context);
-            ThemeBind.backgroundColor(totalCell, Theme.key_windowBackgroundWhite, getResourceProvider());
+            totalCell.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
             totalPrice[0] = getTotalPriceString(prices);
             totalCell.setTextAndValue(LocaleController.getString(R.string.PaymentTransactionTotal), totalPrice[0], true);
 
             if (currentStep == STEP_CHECKOUT && (paymentForm.invoice.flags & 256) != 0) {
                 ViewGroup container = new FrameLayout(context);
                 container.setClipChildren(false);
-                ThemeBind.backgroundColor(container, Theme.key_windowBackgroundWhite, getResourceProvider());
+                container.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                 linearLayout2.addView(container, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, paymentForm.invoice.suggested_tip_amounts.isEmpty() ? 40 : 78));
                 container.setOnClickListener(v -> {
                     inputFields[0].requestFocus();
@@ -1948,7 +1937,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 });
 
                 TextPriceCell cell = new TextPriceCell(context);
-                ThemeBind.backgroundColor(cell, Theme.key_windowBackgroundWhite, getResourceProvider());
+                cell.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                 cell.setTextAndValue(LocaleController.getString(R.string.PaymentTipOptional), "", false);
                 container.addView(cell);
 
@@ -1956,10 +1945,10 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 inputFields[0] = new EditTextBoldCursor(context);
                 inputFields[0].setTag(0);
                 inputFields[0].setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-                ThemeBind.hintTextColor(inputFields[0], Theme.key_windowBackgroundWhiteGrayText2, getResourceProvider());
-                ThemeBind.textColor(inputFields[0], Theme.key_windowBackgroundWhiteGrayText2, getResourceProvider());
+                inputFields[0].setHintTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText2));
+                inputFields[0].setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText2));
                 inputFields[0].setBackgroundDrawable(null);
-                ThemeBind.cursorColor(inputFields[0], Theme.key_windowBackgroundWhiteBlackText, getResourceProvider());
+                inputFields[0].setCursorColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
                 inputFields[0].setCursorSize(AndroidUtilities.dp(20));
                 inputFields[0].setCursorWidth(1.5f);
                 inputFields[0].setInputType(InputType.TYPE_CLASS_PHONE);
@@ -2184,7 +2173,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                         valueTextView.setMaxLines(1);
                         valueTextView.setText(text);
                         valueTextView.setPadding(AndroidUtilities.dp(15), 0, AndroidUtilities.dp(15), 0);
-                        ThemeBind.textColor(valueTextView, Theme.key_chats_secretName, getResourceProvider());
+                        valueTextView.setTextColor(getThemedColor(Theme.key_chats_secretName));
                         valueTextView.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(15), color & 0x1fffffff));
                         valueTextView.setSingleLine(true);
                         valueTextView.setGravity(Gravity.CENTER);
@@ -2213,7 +2202,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
             linearLayout2.addView(totalCell);
 
             sectionCell[2] = new ShadowSectionCell(context, resourcesProvider);
-            ThemeBind.themedBackground(sectionCell[2], context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow);
+            sectionCell[2].setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
             linearLayout2.addView(sectionCell[2], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             detailSettingsCell[0] = new TextDetailSettingsCell(context) {
@@ -2222,7 +2211,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                     super.setVisibility(visibility);
                 }
             };
-            ThemeBind.selectorBackground(detailSettingsCell[0], Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+            detailSettingsCell[0].setBackground(Theme.getSelectorDrawable(true));
             detailSettingsCell[0].setTextAndValueAndIcon(cardName != null && cardName.length() > 1 ? cardName.substring(0, 1).toUpperCase() + cardName.substring(1) : cardName, LocaleController.getString(R.string.PaymentCheckoutMethod), R.drawable.msg_payment_card,  true);
             int cardInfoVisibility = View.VISIBLE;
             if (isCheckoutPreview || allowUnregistered) {
@@ -2247,7 +2236,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 }
             }
             detailSettingsCell[1] = new TextDetailSettingsCell(context);
-            ThemeBind.selectorBackground(detailSettingsCell[1], Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+            detailSettingsCell[1].setBackground(Theme.getSelectorDrawable(true));
             String providerName;
             if (providerUser != null) {
                 detailSettingsCell[1].setTextAndValueAndIcon(providerName = ContactsController.formatName(providerUser.first_name, providerUser.last_name), LocaleController.getString(R.string.PaymentCheckoutProvider), R.drawable.msg_payment_provider, validateRequest != null && (validateRequest.info.shipping_address != null || shippingOption != null) || paymentForm.saved_info != null && (paymentForm.saved_info.shipping_address != null));
@@ -2266,7 +2255,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 if (info.shipping_address != null) {
                     detailSettingsCell[2].setVisibility(View.VISIBLE);
                     if (currentStep == STEP_CHECKOUT) {
-                        ThemeBind.selectorBackground(detailSettingsCell[2], Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                        detailSettingsCell[2].setBackgroundDrawable(Theme.getSelectorDrawable(true));
                         detailSettingsCell[2].setOnClickListener(v -> {
                             PaymentFormActivity activity = new PaymentFormActivity(invoiceInput, paymentForm, messageObject, invoiceSlug, STEP_SHIPPING_INFORMATION, requestedInfo, shippingOption, tipAmount, null, cardName, validateRequest, saveCardInfo, null, parentFragment, allowUnregistered);
                             activity.setCustomResultReceiver(customResultReceiver);
@@ -2281,7 +2270,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                             presentFragment(activity);
                         });
                     } else {
-                        ThemeBind.backgroundColor(detailSettingsCell[2], Theme.key_windowBackgroundWhite, getResourceProvider());
+                        detailSettingsCell[2].setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     }
                 }
 
@@ -2291,7 +2280,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 if (info.name != null) {
                     detailSettingsCell[3].setVisibility(View.VISIBLE);
                     if (currentStep == STEP_CHECKOUT) {
-                        ThemeBind.selectorBackground(detailSettingsCell[3], Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                        detailSettingsCell[3].setBackgroundDrawable(Theme.getSelectorDrawable(true));
                         detailSettingsCell[3].setOnClickListener(v -> {
                             PaymentFormActivity activity = new PaymentFormActivity(invoiceInput, paymentForm, messageObject, invoiceSlug, STEP_SHIPPING_INFORMATION, requestedInfo, shippingOption, tipAmount, null, cardName, validateRequest, saveCardInfo, null, parentFragment, allowUnregistered);
                             activity.setCustomResultReceiver(customResultReceiver);
@@ -2306,7 +2295,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                             presentFragment(activity);
                         });
                     } else {
-                        ThemeBind.backgroundColor(detailSettingsCell[3], Theme.key_windowBackgroundWhite, getResourceProvider());
+                        detailSettingsCell[3].setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     }
                 }
 
@@ -2316,7 +2305,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 if (info.phone != null) {
                     detailSettingsCell[4].setVisibility(View.VISIBLE);
                     if (currentStep == STEP_CHECKOUT) {
-                        ThemeBind.selectorBackground(detailSettingsCell[4], Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                        detailSettingsCell[4].setBackgroundDrawable(Theme.getSelectorDrawable(true));
                         detailSettingsCell[4].setOnClickListener(v -> {
                             PaymentFormActivity activity = new PaymentFormActivity(invoiceInput, paymentForm, messageObject, invoiceSlug, STEP_SHIPPING_INFORMATION, requestedInfo, shippingOption, tipAmount, null, cardName, validateRequest, saveCardInfo, null, parentFragment, allowUnregistered);
                             activity.setCustomResultReceiver(customResultReceiver);
@@ -2331,7 +2320,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                             presentFragment(activity);
                         });
                     } else {
-                        ThemeBind.backgroundColor(detailSettingsCell[4], Theme.key_windowBackgroundWhite, getResourceProvider());
+                        detailSettingsCell[4].setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     }
                 }
 
@@ -2341,7 +2330,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 if (info.email != null) {
                     detailSettingsCell[5].setVisibility(View.VISIBLE);
                     if (currentStep == STEP_CHECKOUT) {
-                        ThemeBind.selectorBackground(detailSettingsCell[5], Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                        detailSettingsCell[5].setBackgroundDrawable(Theme.getSelectorDrawable(true));
                         detailSettingsCell[5].setOnClickListener(v -> {
                             PaymentFormActivity activity = new PaymentFormActivity(invoiceInput, paymentForm, messageObject, invoiceSlug, STEP_SHIPPING_INFORMATION, requestedInfo, shippingOption, tipAmount, null, cardName, validateRequest, saveCardInfo, null, parentFragment, allowUnregistered);
                             activity.setCustomResultReceiver(customResultReceiver);
@@ -2356,13 +2345,13 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                             presentFragment(activity);
                         });
                     } else {
-                        ThemeBind.backgroundColor(detailSettingsCell[5], Theme.key_windowBackgroundWhite, getResourceProvider());
+                        detailSettingsCell[5].setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     }
                 }
 
                 if (shippingOption != null) {
                     detailSettingsCell[6] = new TextDetailSettingsCell(context);
-                    ThemeBind.backgroundColor(detailSettingsCell[6], Theme.key_windowBackgroundWhite, getResourceProvider());
+                    detailSettingsCell[6].setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     detailSettingsCell[6].setTextAndValueAndIcon(shippingOption.title, LocaleController.getString(R.string.PaymentCheckoutShippingMethod), R.drawable.msg_payment_delivery, false);
                     linearLayout2.addView(detailSettingsCell[6]);
                 }
@@ -2377,7 +2366,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 bottomLayout = new BottomFrameLayout(context, paymentForm);
                 if (Build.VERSION.SDK_INT >= 21) {
                     View selectorView = new View(context);
-                    ThemeBind.selectorBackground(selectorView, Theme.getSelectorDrawable(getThemedColor(Theme.key_listSelector), false), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
+                    selectorView.setBackground(Theme.getSelectorDrawable(getThemedColor(Theme.key_listSelector), false));
                     bottomLayout.addView(selectorView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
                 }
                 frameLayout.addView(bottomLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM));
@@ -2387,7 +2376,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                         AndroidUtilities.shakeViewSpring(recurrentAcceptCell.getTextView(), shiftDp);
                         AndroidUtilities.shakeViewSpring(recurrentAcceptCell.getCheckBox(), shiftDp);
                         try {
-                            recurrentAcceptCell.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                            if (!NekoConfig.disableVibration.Bool()) recurrentAcceptCell.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
                         } catch (Exception ignored) {}
                         return;
                     }
@@ -2464,7 +2453,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                     }
                 });
                 payTextView = new TextView(context);
-                ThemeBind.textColor(payTextView, Theme.key_contacts_inviteText, getResourceProvider());
+                payTextView.setTextColor(getThemedColor(Theme.key_contacts_inviteText));
                 payTextView.setText(LocaleController.formatString(R.string.PaymentCheckoutPay, totalPrice[0]));
                 payTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
                 payTextView.setGravity(Gravity.CENTER);
@@ -2605,7 +2594,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
 
                     recurrentAcceptCell.setText(sb);
 
-                    ThemeBind.selectorBackground(recurrentAcceptCell, Theme.createSelectorWithBackgroundDrawable(getThemedColor(Theme.key_windowBackgroundWhite), getThemedColor(Theme.key_listSelector)), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector), getResourceProvider());
+                    recurrentAcceptCell.setBackground(Theme.createSelectorWithBackgroundDrawable(getThemedColor(Theme.key_windowBackgroundWhite), getThemedColor(Theme.key_listSelector)));
                     recurrentAcceptCell.setOnClickListener(v -> {
                         if (donePressed) {
                             return;
@@ -2626,7 +2615,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
             }
 
             sectionCell[1] = new ShadowSectionCell(context, resourcesProvider);
-            ThemeBind.themedBackground(sectionCell[1], context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow);
+            sectionCell[1].setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
             if (cardInfoVisibility != View.VISIBLE && currentStep == STEP_CHECKOUT && validateRequest == null && (paymentForm == null || paymentForm.saved_info == null)) {
                 sectionCell[1].setVisibility(cardInfoVisibility);
             }
@@ -2634,7 +2623,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
         } else if (currentStep == STEP_SET_PASSWORD_EMAIL) {
             codeFieldCell = new EditTextSettingsCell(context);
             codeFieldCell.setTextAndHint("", LocaleController.getString(R.string.PasswordCode), false);
-            ThemeBind.backgroundColor(codeFieldCell, Theme.key_windowBackgroundWhite, getResourceProvider());
+            codeFieldCell.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
             EditTextBoldCursor editText = codeFieldCell.getTextView();
             editText.setInputType(InputType.TYPE_CLASS_PHONE);
             editText.setImeOptions(EditorInfo.IME_ACTION_DONE);
@@ -2666,13 +2655,13 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
             linearLayout2.addView(codeFieldCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             bottomCell[2] = new TextInfoPrivacyCell(context, resourcesProvider);
-            ThemeBind.themedBackground(bottomCell[2], context, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow);
+            bottomCell[2].setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow));
             linearLayout2.addView(bottomCell[2], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             settingsCell[1] = new TextSettingsCell(context, resourcesProvider);
-            ThemeBind.selectorBackground(settingsCell[1], Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+            settingsCell[1].setBackgroundDrawable(Theme.getSelectorDrawable(true));
             settingsCell[1].setTag(Theme.key_windowBackgroundWhiteBlackText);
-            ThemeBind.textColor(settingsCell[1].getTextView(), Theme.key_windowBackgroundWhiteBlackText, getResourceProvider());
+            settingsCell[1].setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
             settingsCell[1].setText(LocaleController.getString(R.string.ResendCode), true);
             linearLayout2.addView(settingsCell[1], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             settingsCell[1].setOnClickListener(v -> {
@@ -2682,15 +2671,15 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 }, (allowUnregistered ? ConnectionsManager.RequestFlagWithoutLogin : 0));
                 AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
                 builder.setMessage(LocaleController.getString(R.string.ResendCodeInfo));
-                builder.setTitle(LocaleController.getString(R.string.AppName));
+                builder.setTitle(LocaleController.getString(R.string.NagramX));
                 builder.setPositiveButton(LocaleController.getString(R.string.OK), null);
                 showDialog(builder.create());
             });
 
             settingsCell[0] = new TextSettingsCell(context, resourcesProvider);
-            ThemeBind.selectorBackground(settingsCell[0], Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+            settingsCell[0].setBackgroundDrawable(Theme.getSelectorDrawable(true));
             settingsCell[0].setTag(Theme.key_text_RedRegular);
-            ThemeBind.textColor(settingsCell[0].getTextView(), Theme.key_text_RedRegular, getResourceProvider());
+            settingsCell[0].setTextColor(getThemedColor(Theme.key_text_RedRegular));
             settingsCell[0].setText(LocaleController.getString(R.string.AbortPassword), false);
             linearLayout2.addView(settingsCell[0], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             settingsCell[0].setOnClickListener(v -> {
@@ -2707,7 +2696,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 showDialog(alertDialog);
                 TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
                 if (button != null) {
-                    ThemeBind.textColor(button, Theme.key_text_RedBold, getResourceProvider());
+                    button.setTextColor(getThemedColor(Theme.key_text_RedBold));
                 }
             });
 
@@ -2715,12 +2704,12 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
             for (int a = 0; a < FIELDS_COUNT_PASSWORD; a++) {
                 if (a == FIELD_ENTERPASSWORD) {
                     headerCell[0] = new HeaderCell(context, resourcesProvider);
-                    ThemeBind.backgroundColor(headerCell[0], Theme.key_windowBackgroundWhite, getResourceProvider());
+                    headerCell[0].setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     headerCell[0].setText(LocaleController.getString(R.string.PaymentPasswordTitle));
                     linearLayout2.addView(headerCell[0], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 } else if (a == FIELD_ENTERPASSWORDEMAIL) {
                     headerCell[1] = new HeaderCell(context, resourcesProvider);
-                    ThemeBind.backgroundColor(headerCell[1], Theme.key_windowBackgroundWhite, getResourceProvider());
+                    headerCell[1].setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     headerCell[1].setText(LocaleController.getString(R.string.PaymentPasswordEmailTitle));
                     linearLayout2.addView(headerCell[1], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 }
@@ -2728,7 +2717,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 ViewGroup container = new FrameLayout(context);
                 container.setClipChildren(false);
                 linearLayout2.addView(container, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 50));
-                ThemeBind.backgroundColor(container, Theme.key_windowBackgroundWhite, getResourceProvider());
+                container.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
 
                 if (a == FIELD_ENTERPASSWORD) {
                     View divider = new View(context) {
@@ -2737,7 +2726,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                             canvas.drawLine(LocaleController.isRTL ? 0 : AndroidUtilities.dp(20), getMeasuredHeight() - 1, getMeasuredWidth() - (LocaleController.isRTL ? AndroidUtilities.dp(20) : 0), getMeasuredHeight() - 1, Theme.dividerPaint);
                         }
                     };
-                    ThemeBind.backgroundColor(divider, Theme.key_windowBackgroundWhite, getResourceProvider());
+                    divider.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     dividers.add(divider);
                     container.addView(divider, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1, Gravity.LEFT | Gravity.BOTTOM));
                 }
@@ -2745,10 +2734,10 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 inputFields[a] = new EditTextBoldCursor(context);
                 inputFields[a].setTag(a);
                 inputFields[a].setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-                ThemeBind.hintTextColor(inputFields[a], Theme.key_windowBackgroundWhiteHintText, getResourceProvider());
-                ThemeBind.textColor(inputFields[a], Theme.key_windowBackgroundWhiteBlackText, getResourceProvider());
+                inputFields[a].setHintTextColor(getThemedColor(Theme.key_windowBackgroundWhiteHintText));
+                inputFields[a].setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
                 inputFields[a].setBackgroundDrawable(null);
-                ThemeBind.cursorColor(inputFields[a], Theme.key_windowBackgroundWhiteBlackText, getResourceProvider());
+                inputFields[a].setCursorColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
                 inputFields[a].setCursorSize(AndroidUtilities.dp(20));
                 inputFields[a].setCursorWidth(1.5f);
 
@@ -2795,12 +2784,12 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 if (a == FIELD_REENTERPASSWORD) {
                     bottomCell[0] = new TextInfoPrivacyCell(context, resourcesProvider);
                     bottomCell[0].setText(LocaleController.getString(R.string.PaymentPasswordInfo));
-                    ThemeBind.themedBackground(bottomCell[0], context, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow);
+                    bottomCell[0].setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow));
                     linearLayout2.addView(bottomCell[0], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 } else if (a == FIELD_ENTERPASSWORDEMAIL) {
                     bottomCell[1] = new TextInfoPrivacyCell(context, resourcesProvider);
                     bottomCell[1].setText(LocaleController.getString(R.string.PaymentPasswordEmailInfo));
-                    ThemeBind.themedBackground(bottomCell[1], context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow);
+                    bottomCell[1].setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
                     linearLayout2.addView(bottomCell[1], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 }
             }
@@ -2936,10 +2925,10 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 TextView child = (TextView) tipLayout.getChildAt(b);
                 if (child.getTag().equals(tipAmount)) {
                     Theme.setDrawableColor(child.getBackground(), color);
-                    ThemeBind.textColor(child, Theme.key_contacts_inviteText, getResourceProvider());
+                    child.setTextColor(getThemedColor(Theme.key_contacts_inviteText));
                 } else {
                     Theme.setDrawableColor(child.getBackground(), color & 0x1fffffff);
-                    ThemeBind.textColor(child, Theme.key_chats_secretName, getResourceProvider());
+                    child.setTextColor(getThemedColor(Theme.key_chats_secretName));
                 }
                 child.invalidate();
             }
@@ -2947,103 +2936,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
     }
 
     private void createGooglePayButton(Context context) {
-        googlePayContainer = new FrameLayout(context);
-        ThemeBind.selectorBackground(googlePayContainer, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
-        googlePayContainer.setVisibility(View.GONE);
 
-        googlePayButton = new FrameLayout(context);
-        googlePayButton.setClickable(true);
-        googlePayButton.setFocusable(true);
-        googlePayButton.setBackgroundResource(R.drawable.googlepay_button_no_shadow_background);
-        if (googlePayPublicKey == null) {
-            googlePayButton.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(2), AndroidUtilities.dp(10), AndroidUtilities.dp(2));
-        } else {
-            googlePayButton.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2));
-        }
-        googlePayContainer.addView(googlePayButton, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48));
-        googlePayButton.setOnClickListener(v -> {
-            googlePayButton.setClickable(false);
-            try {
-                JSONObject paymentDataRequest = getBaseRequest();
-
-                JSONObject cardPaymentMethod = getBaseCardPaymentMethod();
-                if (googlePayPublicKey != null && googlePayParameters == null) {
-                    cardPaymentMethod.put("tokenizationSpecification", new JSONObject() {{
-                        put("type", "DIRECT");
-                        put("parameters", new JSONObject() {{
-                            put("protocolVersion", "ECv2");
-                            put("publicKey", googlePayPublicKey);
-                        }});
-                    }});
-                } else {
-                    cardPaymentMethod.put("tokenizationSpecification", new JSONObject() {{
-                        put("type", "PAYMENT_GATEWAY");
-                        if (googlePayParameters != null) {
-                            put("parameters", googlePayParameters);
-                        } else {
-                            put("parameters", new JSONObject() {{
-                                put("gateway", "stripe");
-                                put("stripe:publishableKey", providerApiKey);
-                                put("stripe:version", StripeApiHandler.VERSION);
-                            }});
-                        }
-                    }});
-                }
-
-                paymentDataRequest.put("allowedPaymentMethods", new JSONArray().put(cardPaymentMethod));
-
-                JSONObject transactionInfo = new JSONObject();
-                ArrayList<TLRPC.TL_labeledPrice> arrayList = new ArrayList<>(paymentForm.invoice.prices);
-                if (shippingOption != null) {
-                    arrayList.addAll(shippingOption.prices);
-                }
-                transactionInfo.put("totalPrice", totalPriceDecimal = getTotalPriceDecimalString(arrayList));
-                transactionInfo.put("totalPriceStatus", "FINAL");
-                if (!TextUtils.isEmpty(googlePayCountryCode)) {
-                    transactionInfo.put("countryCode", googlePayCountryCode);
-                }
-                transactionInfo.put("currencyCode", paymentForm.invoice.currency);
-                transactionInfo.put("checkoutOption", "COMPLETE_IMMEDIATE_PURCHASE");
-                paymentDataRequest.put("transactionInfo", transactionInfo);
-
-                paymentDataRequest.put("merchantInfo", new JSONObject().put("merchantName", currentBotName));
-
-                /*paymentDataRequest.put("shippingAddressRequired", true);
-
-                JSONObject shippingAddressParameters = new JSONObject();
-                shippingAddressParameters.put("phoneNumberRequired", false);
-
-                JSONArray allowedCountryCodes = new JSONArray(Constants.SHIPPING_SUPPORTED_COUNTRIES);
-                shippingAddressParameters.put("allowedCountryCodes", allowedCountryCodes);
-                paymentDataRequest.put("shippingAddressParameters", shippingAddressParameters);*/
-
-                PaymentDataRequest request = PaymentDataRequest.fromJson(paymentDataRequest.toString());
-                if (request != null) {
-                    AutoResolveHelper.resolveTask(paymentsClient.loadPaymentData(request), getParentActivity(), LOAD_PAYMENT_DATA_REQUEST_CODE);
-                }
-            } catch (JSONException e) {
-                FileLog.e(e);
-            }
-        });
-
-        LinearLayout linearLayout = new LinearLayout(context);
-        linearLayout.setWeightSum(2);
-        linearLayout.setGravity(Gravity.CENTER_VERTICAL);
-        linearLayout.setOrientation(LinearLayout.VERTICAL);
-        linearLayout.setDuplicateParentStateEnabled(true);
-        googlePayButton.addView(linearLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-
-        ImageView imageView = new ImageView(context);
-        imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        imageView.setDuplicateParentStateEnabled(true);
-        imageView.setImageResource(R.drawable.buy_with_googlepay_button_content);
-        linearLayout.addView(imageView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 0, 1.0f));
-
-        imageView = new ImageView(context);
-        imageView.setScaleType(ImageView.ScaleType.FIT_XY);
-        imageView.setDuplicateParentStateEnabled(true);
-        imageView.setImageResource(R.drawable.googlepay_button_overlay);
-        googlePayButton.addView(imageView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
     }
 
     private void updatePasswordFields() {
@@ -3206,7 +3099,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
     }
 
     private void initGooglePay(Context context) {
-        if (Build.VERSION.SDK_INT < 19 || getParentActivity() == null) {
+        /*if (Build.VERSION.SDK_INT < 19 || getParentActivity() == null) {
             return;
         }
         Wallet.WalletOptions walletOptions = new Wallet.WalletOptions.Builder()
@@ -3234,7 +3127,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                     } else {
                         FileLog.e("isReadyToPay failed", task1.getException());
                     }
-                });
+                });*/
     }
 
     private String getTotalPriceString(ArrayList<TLRPC.TL_labeledPrice> prices) {
@@ -3258,8 +3151,8 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
 
     @Override
     public boolean onFragmentCreate() {
-        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.twoStepPasswordChanged);
-        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.didRemoveTwoStepPassword);
+        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.twoStepPasswordChanged);
+        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.didRemoveTwoStepPassword);
         if (currentStep != STEP_CHECKOUT || isCheckoutPreview) {
             NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.paymentFinished);
         }
@@ -3391,7 +3284,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
 
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
-        if (requestCode == LOAD_PAYMENT_DATA_REQUEST_CODE) {
+        /*if (requestCode == LOAD_PAYMENT_DATA_REQUEST_CODE) {
             AndroidUtilities.runOnUIThread(() -> {
                 if (resultCode == Activity.RESULT_OK) {
                     PaymentData paymentData = PaymentData.getFromIntent(data);
@@ -3440,7 +3333,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                     googlePayButton.setClickable(true);
                 }
             });
-        }
+        }*/
     }
 
     private void goToNextStep() {
@@ -3621,7 +3514,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
             }
             return false;
         }
-        if (botUser.username != null && botUser.username.equalsIgnoreCase(getMessagesController().config.premiumBotUsername.get()) && invoiceSlug == null || invoiceSlug != null && getMessagesController().config.premiumInvoiceSlug.get() != null && Objects.equals(invoiceSlug, getMessagesController().config.premiumInvoiceSlug.get())) {
+        if (botUser.username != null && botUser.username.equalsIgnoreCase(getMessagesController().premiumBotUsername) && invoiceSlug == null || invoiceSlug != null && getMessagesController().premiumInvoiceSlug != null && Objects.equals(invoiceSlug, getMessagesController().premiumInvoiceSlug)) {
             if (parentLayout != null) {
                 for (BaseFragment fragment : new ArrayList<>(parentLayout.getFragmentStack())) {
                     if (fragment instanceof ChatActivity || fragment instanceof PremiumPreviewFragment) {
@@ -3632,7 +3525,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 parentLayout.presentFragment(new PremiumPreviewFragment(null).setForcePremium(), !isFinishing());
                 if (parentActivity instanceof LaunchActivity) {
                     try {
-                        fragmentView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                        if (!NekoConfig.disableVibration.Bool()) fragmentView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
                     } catch (Exception ignored) {
                     }
                     ((LaunchActivity) parentActivity).getFireworksOverlay().start();
@@ -3670,11 +3563,11 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
             bottomCell[0].setText(text);
             checkCell1.setVisibility(View.VISIBLE);
             bottomCell[0].setVisibility(View.VISIBLE);
-            ThemeBind.themedBackground(sectionCell[2], sectionCell[2].getContext(), R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow);
+            sectionCell[2].setBackground(Theme.getThemedDrawableByKey(sectionCell[2].getContext(), R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow));
         } else {
             checkCell1.setVisibility(View.GONE);
             bottomCell[0].setVisibility(View.GONE);
-            ThemeBind.themedBackground(sectionCell[2], sectionCell[2].getContext(), R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow);
+            sectionCell[2].setBackground(Theme.getThemedDrawableByKey(sectionCell[2].getContext(), R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow));
         }
     }
 
@@ -3756,9 +3649,9 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                         } else {
                             timeString = LocaleController.formatPluralString("Minutes", time / 60);
                         }
-                        showAlertWithText(LocaleController.getString(R.string.AppName), LocaleController.formatString("FloodWaitTime", R.string.FloodWaitTime, timeString));
+                        showAlertWithText(LocaleController.getString(R.string.NagramX), LocaleController.formatString("FloodWaitTime", R.string.FloodWaitTime, timeString));
                     } else {
-                        showAlertWithText(LocaleController.getString(R.string.AppName), error.text);
+                        showAlertWithText(LocaleController.getString(R.string.NagramX), error.text);
                     }
                 }
             }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
@@ -3855,7 +3748,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                                 }
                             } else {
                                 if (error.text.equals("EMAIL_INVALID")) {
-                                    showAlertWithText(LocaleController.getString(R.string.AppName), LocaleController.getString(R.string.PasswordEmailInvalid));
+                                    showAlertWithText(LocaleController.getString(R.string.NagramX), LocaleController.getString(R.string.PasswordEmailInvalid));
                                 } else if (error.text.startsWith("FLOOD_WAIT")) {
                                     int time = Utilities.parseInt(error.text);
                                     String timeString;
@@ -3864,9 +3757,9 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                                     } else {
                                         timeString = LocaleController.formatPluralString("Minutes", time / 60);
                                     }
-                                    showAlertWithText(LocaleController.getString(R.string.AppName), LocaleController.formatString("FloodWaitTime", R.string.FloodWaitTime, timeString));
+                                    showAlertWithText(LocaleController.getString(R.string.NagramX), LocaleController.formatString("FloodWaitTime", R.string.FloodWaitTime, timeString));
                                 } else {
-                                    showAlertWithText(LocaleController.getString(R.string.AppName), error.text);
+                                    showAlertWithText(LocaleController.getString(R.string.NagramX), error.text);
                                 }
                             }
                         }
@@ -4574,7 +4467,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
 
     private void shakeView(View view) {
         try {
-            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+            if (!NekoConfig.disableVibration.Bool()) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
         } catch (Exception ignored) {}
         AndroidUtilities.shakeViewSpring(view, 2.5f);
     }
@@ -4608,7 +4501,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
         }
         if (inputFields[FIELD_SAVEDPASSWORD].length() == 0) {
             try {
-                inputFields[FIELD_SAVEDPASSWORD].performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                if (!NekoConfig.disableVibration.Bool()) inputFields[FIELD_SAVEDPASSWORD].performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
             } catch (Exception ignored) {}
             AndroidUtilities.shakeViewSpring(inputFields[FIELD_SAVEDPASSWORD], 2.5f);
             return;
@@ -4653,7 +4546,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                             } else {
                                 if (error1.text.equals("PASSWORD_HASH_INVALID")) {
                                     try {
-                                        inputFields[FIELD_SAVEDPASSWORD].performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                                        if (!NekoConfig.disableVibration.Bool()) inputFields[FIELD_SAVEDPASSWORD].performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
                                     } catch (Exception ignored) {}
                                     AndroidUtilities.shakeViewSpring(inputFields[FIELD_SAVEDPASSWORD], 3.25f);
                                     inputFields[FIELD_SAVEDPASSWORD].setText("");
@@ -4829,35 +4722,28 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
     }
 
     @Override
-    public void onThemeColorsChanged() {
-        try {
-            if (scrollView != null) {
-                AndroidUtilities.setScrollViewEdgeEffectColor(scrollView, getThemedColor(Theme.key_actionBarDefault));
-            }
-            if (inputFields != null) {
-                final int cursorColor = getThemedColor(Theme.key_windowBackgroundWhiteBlackText);
-                for (int a = 0; a < inputFields.length; a++) {
-                    if (inputFields[a] != null) {
-                        ThemeBind.cursorColor(inputFields[a], Theme.key_windowBackgroundWhiteBlackText, getResourceProvider());
-                    }
-                }
-            }
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-    }
-
-    @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> arrayList = new ArrayList<>();
 
+        arrayList.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundGray));
+        arrayList.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
         arrayList.add(new ThemeDescription(scrollView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
+        arrayList.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
+        arrayList.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
+        arrayList.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
         arrayList.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SEARCH, null, null, null, null, Theme.key_actionBarDefaultSearch));
         arrayList.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SEARCHPLACEHOLDER, null, null, null, null, Theme.key_actionBarDefaultSearchPlaceholder));
+        arrayList.add(new ThemeDescription(linearLayout2, 0, new Class[]{View.class}, Theme.dividerPaint, null, null, Theme.key_divider));
+        arrayList.add(new ThemeDescription(progressView, 0, null, null, null, null, Theme.key_contextProgressInner2));
+        arrayList.add(new ThemeDescription(progressView, 0, null, null, null, null, Theme.key_contextProgressOuter2));
+        arrayList.add(new ThemeDescription(progressViewButton, 0, null, null, null, null, Theme.key_contextProgressInner2));
+        arrayList.add(new ThemeDescription(progressViewButton, 0, null, null, null, null, Theme.key_contextProgressOuter2));
 
         if (inputFields != null) {
             for (int a = 0; a < inputFields.length; a++) {
                 arrayList.add(new ThemeDescription((View) inputFields[a].getParent(), ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
+                arrayList.add(new ThemeDescription(inputFields[a], ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+                arrayList.add(new ThemeDescription(inputFields[a], ThemeDescription.FLAG_HINTTEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteHintText));
             }
         } else {
             arrayList.add(new ThemeDescription(null, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
@@ -4865,36 +4751,72 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
         }
         if (radioCells != null) {
             for (int a = 0; a < radioCells.length; a++) {
+                arrayList.add(new ThemeDescription(radioCells[a], ThemeDescription.FLAG_SELECTORWHITE, null, null, null, null, Theme.key_windowBackgroundWhite));
+                arrayList.add(new ThemeDescription(radioCells[a], ThemeDescription.FLAG_SELECTORWHITE, null, null, null, null, Theme.key_listSelector));
+                arrayList.add(new ThemeDescription(radioCells[a], 0, new Class[]{RadioCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+                arrayList.add(new ThemeDescription(radioCells[a], ThemeDescription.FLAG_CHECKBOX, new Class[]{RadioCell.class}, new String[]{"radioButton"}, null, null, null, Theme.key_radioBackground));
+                arrayList.add(new ThemeDescription(radioCells[a], ThemeDescription.FLAG_CHECKBOXCHECK, new Class[]{RadioCell.class}, new String[]{"radioButton"}, null, null, null, Theme.key_radioBackgroundChecked));
             }
         } else {
+            arrayList.add(new ThemeDescription(null, 0, new Class[]{RadioCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+            arrayList.add(new ThemeDescription(null, ThemeDescription.FLAG_CHECKBOX, new Class[]{RadioCell.class}, new String[]{"radioButton"}, null, null, null, Theme.key_radioBackground));
+            arrayList.add(new ThemeDescription(null, ThemeDescription.FLAG_CHECKBOXCHECK, new Class[]{RadioCell.class}, new String[]{"radioButton"}, null, null, null, Theme.key_radioBackgroundChecked));
         }
         for (int a = 0; a < headerCell.length; a++) {
             arrayList.add(new ThemeDescription(headerCell[a], ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
+            arrayList.add(new ThemeDescription(headerCell[a], 0, new Class[]{HeaderCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueHeader));
         }
         for (int a = 0; a < sectionCell.length; a++) {
+            arrayList.add(new ThemeDescription(sectionCell[a], ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{ShadowSectionCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
         }
         for (int a = 0; a < bottomCell.length; a++) {
+            arrayList.add(new ThemeDescription(bottomCell[a], ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{TextInfoPrivacyCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
+            arrayList.add(new ThemeDescription(bottomCell[a], 0, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText4));
+            arrayList.add(new ThemeDescription(bottomCell[a], ThemeDescription.FLAG_LINKCOLOR, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteLinkText));
         }
         for (int a = 0; a < dividers.size(); a++) {
             arrayList.add(new ThemeDescription(dividers.get(a), ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
         }
 
+        arrayList.add(new ThemeDescription(codeFieldCell, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
+        arrayList.add(new ThemeDescription(codeFieldCell, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{EditTextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        arrayList.add(new ThemeDescription(codeFieldCell, ThemeDescription.FLAG_HINTTEXTCOLOR, new Class[]{EditTextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteHintText));
 
+        arrayList.add(new ThemeDescription(textView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
 
+        arrayList.add(new ThemeDescription(checkCell1, 0, new Class[]{TextCheckCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
         arrayList.add(new ThemeDescription(checkCell1, 0, new Class[]{TextCheckCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_switchTrack));
         arrayList.add(new ThemeDescription(checkCell1, 0, new Class[]{TextCheckCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_switchTrackChecked));
+        arrayList.add(new ThemeDescription(checkCell1, ThemeDescription.FLAG_SELECTORWHITE, null, null, null, null, Theme.key_windowBackgroundWhite));
+        arrayList.add(new ThemeDescription(checkCell1, ThemeDescription.FLAG_SELECTORWHITE, null, null, null, null, Theme.key_listSelector));
 
         for (int a = 0; a < settingsCell.length; a++) {
+            arrayList.add(new ThemeDescription(settingsCell[a], ThemeDescription.FLAG_SELECTORWHITE, null, null, null, null, Theme.key_windowBackgroundWhite));
+            arrayList.add(new ThemeDescription(settingsCell[a], ThemeDescription.FLAG_SELECTORWHITE, null, null, null, null, Theme.key_listSelector));
+            arrayList.add(new ThemeDescription(settingsCell[a], 0, new Class[]{TextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
         }
 
         arrayList.add(new ThemeDescription(payTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlueText6));
 
+        arrayList.add(new ThemeDescription(linearLayout2, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{TextPriceCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
+        arrayList.add(new ThemeDescription(linearLayout2, ThemeDescription.FLAG_CHECKTAG, new Class[]{TextPriceCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        arrayList.add(new ThemeDescription(linearLayout2, ThemeDescription.FLAG_CHECKTAG, new Class[]{TextPriceCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        arrayList.add(new ThemeDescription(linearLayout2, ThemeDescription.FLAG_CHECKTAG, new Class[]{TextPriceCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
+        arrayList.add(new ThemeDescription(linearLayout2, ThemeDescription.FLAG_CHECKTAG, new Class[]{TextPriceCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
 
+        arrayList.add(new ThemeDescription(detailSettingsCell[0], ThemeDescription.FLAG_SELECTORWHITE, null, null, null, null, Theme.key_windowBackgroundWhite));
+        arrayList.add(new ThemeDescription(detailSettingsCell[0], ThemeDescription.FLAG_SELECTORWHITE, null, null, null, null, Theme.key_listSelector));
 
         for (int a = 1; a < detailSettingsCell.length; a++) {
             arrayList.add(new ThemeDescription(detailSettingsCell[a], ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
+            arrayList.add(new ThemeDescription(detailSettingsCell[a], 0, new Class[]{TextDetailSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+            arrayList.add(new ThemeDescription(detailSettingsCell[a], 0, new Class[]{TextDetailSettingsCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
         }
 
+        arrayList.add(new ThemeDescription(paymentInfoCell, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
+        arrayList.add(new ThemeDescription(paymentInfoCell, 0, new Class[]{PaymentInfoCell.class}, new String[]{"nameTextView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        arrayList.add(new ThemeDescription(paymentInfoCell, 0, new Class[]{PaymentInfoCell.class}, new String[]{"detailTextView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        arrayList.add(new ThemeDescription(paymentInfoCell, 0, new Class[]{PaymentInfoCell.class}, new String[]{"detailExTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
 
         arrayList.add(new ThemeDescription(bottomLayout, ThemeDescription.FLAG_SELECTORWHITE, null, null, null, null, Theme.key_windowBackgroundWhite));
         arrayList.add(new ThemeDescription(bottomLayout, ThemeDescription.FLAG_SELECTORWHITE, null, null, null, null, Theme.key_listSelector));
@@ -4955,23 +4877,5 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 invalidate();
             }
         }
-    }
-
-    /** theme editor: colors this page shows (former ThemeDescription keys) */
-    @Override
-    public void addThemeColorKeys(HashSet<Integer> keys) {
-        super.addThemeColorKeys(keys);
-        keys.add(Theme.key_windowBackgroundWhiteLinkText);
-        keys.add(Theme.key_windowBackgroundWhiteGrayText4);
-        keys.add(Theme.key_windowBackgroundWhiteBlueHeader);
-        keys.add(Theme.key_radioBackgroundChecked);
-        keys.add(Theme.key_radioBackground);
-        keys.add(Theme.key_contextProgressOuter2);
-        keys.add(Theme.key_contextProgressInner2);
-        keys.add(Theme.key_divider);
-        keys.add(Theme.key_actionBarDefaultSelector);
-        keys.add(Theme.key_actionBarDefaultTitle);
-        keys.add(Theme.key_actionBarDefaultIcon);
-        keys.add(Theme.key_actionBarDefault);
     }
 }

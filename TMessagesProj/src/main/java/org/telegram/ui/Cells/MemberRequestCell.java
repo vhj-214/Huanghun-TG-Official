@@ -18,7 +18,6 @@ import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.LayoutHelper;
@@ -37,18 +36,23 @@ public class MemberRequestCell extends FrameLayout {
         super(context);
 
         avatarImageView.setRoundRadius(AndroidUtilities.dp(23));
+        avatarImageView.setOnClickListener(v -> {
+            if (clickListener != null && importer != null) {
+                clickListener.onAvatarClicked(this);
+            }
+        });
         addView(avatarImageView, LayoutHelper.createFrame(46, 46, LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT, 12, 8, 12, 0));
 
         nameTextView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
         nameTextView.setMaxLines(1);
-        ThemeBind.textColor(nameTextView, Theme.key_windowBackgroundWhiteBlackText);
+        nameTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
         nameTextView.setTextSize(17);
         nameTextView.setTypeface(AndroidUtilities.bold());
         addView(nameTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, LocaleController.isRTL ? 12 : 74, 12, LocaleController.isRTL ? 74 : 12, 0));
 
         statusTextView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
         statusTextView.setMaxLines(1);
-        ThemeBind.textColor(statusTextView, Theme.key_windowBackgroundWhiteGrayText);
+        statusTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
         statusTextView.setTextSize(14);
         addView(statusTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, LocaleController.isRTL ? 12 : 74, 36, LocaleController.isRTL ? 74 : 12, 0));
 
@@ -59,7 +63,7 @@ public class MemberRequestCell extends FrameLayout {
         addButton.setMaxLines(1);
         addButton.setPadding(btnPadding, 0, btnPadding, 0);
         addButton.setText(isChannel ? LocaleController.getString(R.string.AddToChannel) : LocaleController.getString(R.string.AddToGroup));
-        ThemeBind.textColor(addButton, Theme.key_featuredStickers_buttonText);
+        addButton.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
         addButton.setTextSize(14);
         addButton.setTypeface(AndroidUtilities.bold());
         addButton.setOnClickListener(v -> {
@@ -76,7 +80,7 @@ public class MemberRequestCell extends FrameLayout {
         dismissButton.setMaxLines(1);
         dismissButton.setPadding(btnPadding, 0, btnPadding, 0);
         dismissButton.setText(LocaleController.getString(R.string.Dismiss));
-        ThemeBind.textColor(dismissButton, Theme.key_windowBackgroundWhiteBlueText);
+        dismissButton.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText));
         dismissButton.setTextSize(14);
         dismissButton.setTypeface(AndroidUtilities.bold());
         dismissButton.setOnClickListener(v -> {
@@ -89,6 +93,26 @@ public class MemberRequestCell extends FrameLayout {
         dismissLayoutParams.leftMargin = LocaleController.isRTL ? 0 : (int)(addButtonWidth + AndroidUtilities.dp(73 + 6));
         dismissLayoutParams.rightMargin = LocaleController.isRTL ? (int)(addButtonWidth + AndroidUtilities.dp(73 + 6)) : 0;
         addView(dismissButton, dismissLayoutParams);
+
+        TextView banButton = new TextView(getContext());
+        banButton.setBackground(Theme.AdaptiveRipple.filledRectByKey(Theme.key_text_RedRegular, 16));
+        banButton.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
+        banButton.setMaxLines(1);
+        banButton.setPadding(btnPadding, 0, btnPadding, 0);
+        banButton.setText(LocaleController.getString(R.string.Ban));
+        banButton.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
+        banButton.setTextSize(14);
+        banButton.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));
+        banButton.setOnClickListener(v -> {
+            if (clickListener != null && importer != null) {
+                clickListener.onBanClicked(importer);
+            }
+        });
+        FrameLayout.LayoutParams banLayoutParams = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, AndroidUtilities.dp(32), LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT);
+        banLayoutParams.topMargin = AndroidUtilities.dp(62);
+        banLayoutParams.leftMargin = LocaleController.isRTL ? AndroidUtilities.dp(24) : 0;
+        banLayoutParams.rightMargin = LocaleController.isRTL ? 0 : AndroidUtilities.dp(24);
+        addView(banButton, banLayoutParams);
     }
 
     public void setData(LongSparseArray<TLRPC.User> users, TLRPC.TL_chatInviteImporter importer, boolean isNeedDivider) {
@@ -146,5 +170,9 @@ public class MemberRequestCell extends FrameLayout {
         void onAddClicked(TLRPC.TL_chatInviteImporter importer);
 
         void onDismissClicked(TLRPC.TL_chatInviteImporter importer);
+
+        void onBanClicked(TLRPC.TL_chatInviteImporter importer);
+
+        void onAvatarClicked(MemberRequestCell cell);
     }
 }

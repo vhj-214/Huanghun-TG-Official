@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="AppName">Telegram</string>
+    <string name="AppName">黄昏</string>
     <string name="AppNameBeta">Telegram Beta</string>
     <string name="LanguageName">English</string>
     <string name="English">English</string>
@@ -12135,4 +12135,78 @@
     <string name="AdsInfoCompactLaunchTitle">Easy to Launch</string>
     <string name="AdsInfoCompactLaunchText">Anyone can launch ads — even with minimal budgets.</string>
     <string name="AdsInfoCompactButton">Launch your Ad</string>
+<string name="DeleteSelectedMessages">Delete selected messages</string>
+<string name="FragmentAddFunds">You can add funds to your balance via the third-party platform Fragment.</string>
+<string name="GoToBeginning">Go to Beginning</string>
+<string name="NearbyVenue">Or choose a venue</string>
+<string name="NoPlacesFoundInfo">There are no matches with **%1$s** near you.</string>
+<string name="PlacesInThisArea">Places in this area</string>
+<string name="PostSuggestionsOfferSubtitleTON">Choose how many TON to pay to publish this message.</string>
+<string name="PostSuggestionsOfferTitlePriceTON">Enter Price in TON</string>
+<string name="QuickReplyDefault1">Can\'t talk now. What\'s up?</string>
+<string name="QuickReplyDefault2">I\'ll call you right back.</string>
+<string name="QuickReplyDefault3">I\'ll call you later.</string>
+<string name="QuickReplyDefault4">Can\'t talk now. Call me later?</string>
+<string name="Report2OptionAdultContent">Illegal adult content</string>
+<string name="Report2OptionAnimalAbuse">Animal abuse</string>
+<string name="Report2OptionCallingForViolence">Calling for violence</string>
+<string name="Report2OptionChildAbuse">Child abuse</string>
+<string name="Report2OptionCopyright">Copyright</string>
+<string name="Report2OptionCopyrightInfringement">Copyright infringement</string>
+<string name="Report2OptionCounterfeitMerchandise">Counterfeit merchandise</string>
+<string name="Report2OptionCounterfeitMoney">Counterfeit money</string>
+<string name="Report2OptionDislike">I do not like it</string>
+<string name="Report2OptionDoxxing">Doxxing</string>
+<string name="Report2OptionDrugs">Drugs</string>
+<string name="Report2OptionExtremeViolence">Extreme violence, dismemberment</string>
+<string name="Report2OptionFakeDocuments">Fake documents</string>
+<string name="Report2OptionGraphicDisturbing">Graphic or disturbing content</string>
+<string name="Report2OptionGraphicViolence">Graphic violence</string>
+<string name="Report2OptionHackingTools">Hacking tools and malware</string>
+<string name="Report2OptionHarassmentBullying">Harassment or bullying</string>
+<string name="Report2OptionHateSpeechSymbols">Hate speech or symbols</string>
+<string name="Report2OptionIllegalGoods">Illegal goods and services</string>
+<string name="Report2OptionInsultsFalseInformation">Insults or false information</string>
+<string name="Report2OptionNotIllegal">This is not illegal, but must be taken down</string>
+<string name="Report2OptionOrganizedCrime">Organized crime</string>
+<string name="Report2OptionOther">Other</string>
+<string name="Report2OptionOtherGoodsServices">Other goods and services</string>
+<string name="Report2OptionPersonalData">Personal data</string>
+<string name="Report2OptionPromotingIllegalContent">Promoting illegal content</string>
+<string name="Report2OptionPromotingOtherContent">Promoting other content</string>
+<string name="Report2OptionScam">Scam or fraud</string>
+<string name="Report2OptionSelfHarm">Suicide or self-harm</string>
+<string name="Report2OptionSexualContent">Sexual content</string>
+<string name="Report2OptionSpam">Spam</string>
+<string name="Report2OptionTerrorism">Terrorism</string>
+<string name="Report2OptionViolence">Violence</string>
+<string name="Report2OptionViolentThreats">Violent threats</string>
+<string name="Report2OptionWeapons">Weapons</string>
+<string name="Report2WhatWrongChannel">What is wrong with this channel?</string>
+<string name="Report2WhatWrongGroup">What is wrong with this group?</string>
+<string name="Report2WhatWrongMessage">What is wrong with this message?</string>
+<string name="Report2WhatWrongUser">What is wrong with this user?</string>
+<string name="SearchEngine10AutocompleteURL">https://suggestqueries.google.com/complete/search?client=chrome&amp;q=</string>
+<string name="SearchEngine10Name">Quark</string>
+<string name="SearchEngine10PrivacyPolicyURL">https://terms.alicdn.com/legal-agreement/terms/privacy/20220817162412335/20220817162412335.html</string>
+<string name="SearchEngine10SearchURL">https://so.quark.cn/s?q=</string>
+<string name="SearchEngine8AutocompleteURL">https://suggestqueries.google.com/complete/search?client=chrome&amp;q=</string>
+<string name="SearchEngine8Name">Via</string>
+<string name="SearchEngine8PrivacyPolicyURL">https://policies.google.com/privacy</string>
+<string name="SearchEngine8SearchURL">https://www.google.com/search?q=</string>
+<string name="SearchEngine9AutocompleteURL">https://api.bing.com/osjson.aspx?query=</string>
+<string name="SearchEngine9Name">Microsoft Edge</string>
+<string name="SearchEngine9PrivacyPolicyURL">https://privacy.microsoft.com/en-us/privacystatement</string>
+<string name="SearchEngine9SearchURL">https://www.bing.com/search?q=</string>
+<string name="SwapChat">Swap chat</string>
+<string name="TONBalanceText">Offer TON to submit post suggestions to channels on Telegram</string>
+<string name="TONBalanceTitle">TON Balance</string>
+<string name="TapToSendLocation">Tap to send this location</string>
+<string name="TonTopUp">Top Up</string>
+<string name="TopUpViaFragment">Top-Up via Fragment</string>
+<string name="TopUpViaFragmentInfo">You can top-up your TON balance via Fragment.</string>
+<string name="TopUpViaFragmentLink">https://fragment.com/ads/topup</string>
+<string name="UseProxyForCalls">Use proxy for calls</string>
+<string name="UseProxyForCallsInfo">Proxy servers may degrade the quality of your calls.</string>
+<string name="ViewArchivedChats">View Archived Chats</string>
 </resources>

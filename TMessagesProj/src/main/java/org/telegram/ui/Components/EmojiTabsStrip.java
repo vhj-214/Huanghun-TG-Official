@@ -38,7 +38,6 @@ import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
-import org.telegram.messenger.FileLog;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.Premium.PremiumLockIconView;
@@ -48,6 +47,8 @@ import org.telegram.ui.SelectAnimatedEmojiDialog;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
+
+import tw.nekomimi.nekogram.NekoConfig;
 
 public class EmojiTabsStrip extends ScrollableHorizontalScrollView {
 
@@ -522,6 +523,11 @@ public class EmojiTabsStrip extends ScrollableHorizontalScrollView {
         if (emojiPacks == null) {
             return;
         }
+        final boolean isPremium = UserConfig.getInstance(UserConfig.selectedAccount).isPremium() || allowEmojisForNonPremium();
+        if (NekoConfig.disableTrending.Bool() && !isPremium) {
+            showSettingsTab();
+            return;
+        }
         int childCount = contentView.getChildCount() - packsIndexStart - (settingsTab != null ? 1 : 0);
         boolean first = childCount == 0 && emojiPacks.size() > 0 && appearCount != emojiPacks.size() && wasDrawn;
         boolean doAppearAnimation = false; // emojipackTabs.size() == 0 && emojiPacks.size() > 0 && appearCount != emojiPacks.size() && wasDrawn;
@@ -531,7 +537,6 @@ public class EmojiTabsStrip extends ScrollableHorizontalScrollView {
         }
         appearCount = emojiPacks.size();
         final boolean includeFeatured = doIncludeFeatured();
-        final boolean isPremium = UserConfig.getInstance(UserConfig.selectedAccount).isPremium() || allowEmojisForNonPremium();
 
         ArrayList<EmojiTabButton> attachedEmojiPacks = new ArrayList<>();
 
@@ -583,7 +588,7 @@ public class EmojiTabsStrip extends ScrollableHorizontalScrollView {
                     }
                 }
                 currentPackButton.id = newPack.forGroup ? (long) "forGroup".hashCode() : null;
-                currentPackButton.updateSelect(selected == i, false);
+                currentPackButton.updateSelect(selected == packsIndexStart + i, false);
                 if (currentType == SelectAnimatedEmojiDialog.TYPE_AVATAR_CONSTRUCTOR) {
                     currentPackButton.setLock(!isPremium && !free ? true : null, false);
                 } else if (currentType == SelectAnimatedEmojiDialog.TYPE_CHAT_REACTIONS || currentType == SelectAnimatedEmojiDialog.TYPE_SET_REPLY_ICON || currentType == SelectAnimatedEmojiDialog.TYPE_SET_REPLY_ICON_BOTTOM) {
@@ -600,12 +605,7 @@ public class EmojiTabsStrip extends ScrollableHorizontalScrollView {
                 }
             }
         }
-        if (settingsTab != null) {
-            settingsTab.bringToFront();
-            if (settingsTab.getAlpha() < 1) {
-                settingsTab.animate().alpha(1f).setDuration(HwEmojis.isHwEnabledOrPreparing() ? 0 : 200).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
-            }
-        }
+        showSettingsTab();
         for (int i = 0; i < attachedEmojiPacks.size(); i++) {
             attachedEmojiPacks.get(i).keepAttached = false;
             attachedEmojiPacks.get(i).updateAttachState();
@@ -613,23 +613,42 @@ public class EmojiTabsStrip extends ScrollableHorizontalScrollView {
         updateClickListeners();
     }
 
+    private void showSettingsTab() {
+        if (settingsTab != null) {
+            settingsTab.bringToFront();
+            if (settingsTab.getAlpha() < 1) {
+                settingsTab.animate().alpha(1f).setDuration(HwEmojis.isHwEnabledOrPreparing() ? 0 : 200).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
+            }
+        }
+    }
+
+    private boolean isUnindexableTab(View view) {
+        return view == null || view.getVisibility() == View.GONE;
+    }
+
     public void updateClickListeners() {
-        for (int i = 0, j = 0; i < contentView.getChildCount(); ++i, ++j) {
+        int index = 0;
+        for (int i = 0; i < contentView.getChildCount(); ++i) {
             View child = contentView.getChildAt(i);
-            if (child instanceof EmojiTabsView) {
-                EmojiTabsView tabsView = (EmojiTabsView) child;
-                for (int a = 0; a < tabsView.contentView.getChildCount(); ++a, ++j) {
-                    final int index = j;
-                    tabsView.contentView.getChildAt(a).setOnClickListener(e -> {
-                        onTabClick(index);
-                    });
+            if (isUnindexableTab(child)) {
+                if (child != null) {
+                    child.setOnClickListener(null);
                 }
-                --j;
-            } else if (child != null) {
-                final int index = j;
-                child.setOnClickListener(e -> {
-                    onTabClick(index);
-                });
+                continue;
+            }
+            if (child instanceof EmojiTabsView tabsView) {
+                for (int a = 0; a < tabsView.contentView.getChildCount(); ++a) {
+                    View tab = tabsView.contentView.getChildAt(a);
+                    if (isUnindexableTab(tab)) {
+                        tab.setOnClickListener(null);
+                        continue;
+                    }
+                    final int tabIndex = index++;
+                    tab.setOnClickListener(e -> onTabClick(tabIndex));
+                }
+            } else {
+                final int tabIndex = index++;
+                child.setOnClickListener(e -> onTabClick(tabIndex));
             }
         }
         if (settingsTab != null) {
@@ -677,23 +696,39 @@ public class EmojiTabsStrip extends ScrollableHorizontalScrollView {
         }
         selectedFullIndex = index;
         final int wasSelected = selected;
-        for (int i = 0, j = 0; i < contentView.getChildCount(); ++i, ++j) {
+        int tabIndex = 0;
+        for (int i = 0; i < contentView.getChildCount(); ++i) {
             View child = contentView.getChildAt(i);
-            int from = j;
-            if (child instanceof EmojiTabsView) {
-                EmojiTabsView tabs = (EmojiTabsView) child;
-                for (int a = 0; a < tabs.contentView.getChildCount(); ++a, ++j) {
-                    View child2 = tabs.contentView.getChildAt(a);
-                    if (child2 instanceof EmojiTabButton) {
-                        ((EmojiTabButton) child2).updateSelect(index == j, animated);
-                    }
-                }
-                --j;
-            } else if (child instanceof EmojiTabButton) {
-                ((EmojiTabButton) child).updateSelect(index == j, animated);
+            if (isUnindexableTab(child)) {
+                continue;
             }
-            if (index >= from && index <= j) {
-                selected = i;
+            final int from = tabIndex;
+            if (child instanceof EmojiTabsView tabs) {
+                for (int a = 0; a < tabs.contentView.getChildCount(); ++a) {
+                    View child2 = tabs.contentView.getChildAt(a);
+                    if (isUnindexableTab(child2)) {
+                        continue;
+                    }
+                    if (child2 instanceof EmojiTabButton emojiTabButton) {
+                        emojiTabButton.updateSelect(index == tabIndex, animated);
+                    }
+                    tabIndex++;
+                }
+                final int to = tabIndex - 1;
+                if (index >= from && index <= to) {
+                    selected = i;
+                }
+            } else if (child instanceof EmojiTabButton emojiTabButton) {
+                emojiTabButton.updateSelect(index == tabIndex, animated);
+                if (index == tabIndex) {
+                    selected = i;
+                }
+                tabIndex++;
+            } else {
+                if (index == tabIndex) {
+                    selected = i;
+                }
+                tabIndex++;
             }
         }
         if (wasSelected != selected) {
@@ -776,7 +811,7 @@ public class EmojiTabsStrip extends ScrollableHorizontalScrollView {
         }
     }
 
-    public class EmojiTabButton extends ViewGroup implements Theme.Colorable {
+    public class EmojiTabButton extends ViewGroup {
         public boolean shown = true;
 
         public Long id;
@@ -851,7 +886,7 @@ public class EmojiTabsStrip extends ScrollableHorizontalScrollView {
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                lottieDrawable = new RLottieDrawable(lottieId, AndroidUtilities.dp(24), AndroidUtilities.dp(24), false, null);
+                lottieDrawable = new RLottieDrawable(lottieId, "" + lottieId, AndroidUtilities.dp(24), AndroidUtilities.dp(24), false, null);
                 lottieDrawable.setBounds(AndroidUtilities.dp(3), AndroidUtilities.dp(3), AndroidUtilities.dp(27), AndroidUtilities.dp(27));
                 lottieDrawable.setMasterParent(this);
                 lottieDrawable.setAllowDecodeSingleFrame(true);
@@ -1370,36 +1405,6 @@ public class EmojiTabsStrip extends ScrollableHorizontalScrollView {
                 selectT = selected ? 1f : 0f;
                 updateColor();
             }
-        }
-
-        private int lastThemeIconColor, lastThemeIconSelectedColor, lastThemeSelectorColor;
-        private float lastThemeSelectT = -1;
-
-        @Override
-        public void updateColors() {
-            try {
-                // updateColor() creates a color filter: only when a theme color it reads actually changed
-                final int iconColor = Theme.getColor(Theme.key_chat_emojiPanelIcon, resourcesProvider);
-                final int iconSelectedColor = Theme.getColor(Theme.key_chat_emojiPanelIconSelected, resourcesProvider);
-                final int selector = selectorColor();
-                if (iconColor == lastThemeIconColor && iconSelectedColor == lastThemeIconSelectedColor && selector == lastThemeSelectorColor && lastThemeSelectT == selectT) {
-                    return;
-                }
-                lastThemeIconColor = iconColor;
-                lastThemeIconSelectedColor = iconSelectedColor;
-                lastThemeSelectorColor = selector;
-                lastThemeSelectT = selectT;
-                updateColor();
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-        }
-
-        @Override
-        public void addColorKeys(java.util.HashSet<Integer> colors) {
-            colors.add(Theme.key_chat_emojiPanelIcon);
-            colors.add(Theme.key_chat_emojiPanelIconSelected);
-            colors.add(Theme.key_glass_defaultIcon);
         }
 
         public void updateColor() {

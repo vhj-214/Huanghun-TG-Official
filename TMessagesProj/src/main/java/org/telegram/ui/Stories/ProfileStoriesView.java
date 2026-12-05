@@ -56,6 +56,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import xyz.nextalone.nagram.NaConfig;
+
 public class ProfileStoriesView extends View implements NotificationCenter.NotificationCenterDelegate {
 
     private static final int CIRCLES_MAX = 3;
@@ -201,6 +203,7 @@ public class ProfileStoriesView extends View implements NotificationCenter.Notif
     }
 
     private void updateStories(boolean animated, boolean asUpdate) {
+        if (NaConfig.INSTANCE.getDisableStories().Bool()) return;
         if (isTopic) {
             return;
         }
@@ -1055,7 +1058,7 @@ public class ProfileStoriesView extends View implements NotificationCenter.Notif
             circles.get(i).imageReceiver.onAttachedToWindow();
         }
 
-        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.storiesUpdated);
+        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.storiesUpdated);
     }
 
     @Override

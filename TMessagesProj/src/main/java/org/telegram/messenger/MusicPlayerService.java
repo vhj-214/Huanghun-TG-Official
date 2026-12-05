@@ -37,7 +37,7 @@ import android.widget.RemoteViews;
 
 import androidx.core.app.NotificationCompat;
 
-import androidx.media3.common.C;
+import com.google.android.exoplayer2.C;
 
 import org.telegram.messenger.audioinfo.AudioInfo;
 import org.telegram.tgnet.TLObject;
@@ -66,11 +66,9 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
     private AudioManager audioManager;
 
     private static boolean supportBigNotifications = Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN;
-    // legacy RemoteControlClient registers one more media session on every play, on HyperOS that pauses other players and mutes the stream
-    private static boolean supportLockScreenControls = Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !TextUtils.isEmpty(AndroidUtilities.getSystemProperty("ro.miui.ui.version.code"));
+    private static boolean supportLockScreenControls = Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP;
 
-    // kept across service restarts: a new session on every voice/round message play (HyperOS) pauses other players and mutes the stream
-    private static MediaSessionCompat mediaSession;
+    private MediaSessionCompat mediaSession;
     private PlaybackStateCompat.Builder playbackState;
     private Bitmap albumArtPlaceholder;
     private int notificationMessageID;
@@ -96,6 +94,7 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
     @Override
     public void onCreate() {
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.accountLogin);
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.messagePlayingDidSeek);
             NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.messagePlayingPlayStateChanged);
@@ -114,9 +113,7 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
         });
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            if (mediaSession == null) {
-                mediaSession = new MediaSessionCompat(getApplicationContext(), "telegramAudioPlayer");
-            }
+            mediaSession = new MediaSessionCompat(this, "telegramAudioPlayer");
             playbackState = new PlaybackStateCompat.Builder();
             albumArtPlaceholder = Bitmap.createBitmap(AndroidUtilities.dp(102), AndroidUtilities.dp(102), Bitmap.Config.ARGB_8888);
             Drawable placeholder = getResources().getDrawable(R.drawable.nocover_big);
@@ -824,8 +821,7 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
             audioManager.unregisterRemoteControlClient(remoteControlClient);
         }
         if (mediaSession != null) {
-            mediaSession.setCallback(null);
-            mediaSession.setActive(false);
+            mediaSession.release();
         }
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             NotificationCenter.getInstance(a).removeObserver(this, NotificationCenter.messagePlayingDidSeek);
@@ -868,6 +864,13 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
             if (messageObject != null && loadingFilePath != null && loadingFilePath.equals(path)) {
                 createNotification(messageObject, false);
             }
+        } else if (id == NotificationCenter.accountLogin) {
+            final Integer a = (Integer) args[0];
+            NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.messagePlayingDidSeek);
+            NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.messagePlayingPlayStateChanged);
+            NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.httpFileDidLoad);
+//            NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.fileDidLoad);
         }
     }
+
 }

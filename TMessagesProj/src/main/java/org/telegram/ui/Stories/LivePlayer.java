@@ -279,8 +279,6 @@ public abstract class LivePlayer implements NotificationCenter.NotificationCente
     protected float volume = 1.0f;
     public void setVolume(float volume) {
         volume = Utilities.clamp01(volume);
-        if (LiveStoryPipContent.isInPip(this))
-            volume = LiveStoryPipContent.getPipVolume();
         FileLog.d("setVolume(" + volume + ")");
         if (Math.abs(volume - this.volume) < 0.01f) return;
         this.volume = volume;
@@ -290,6 +288,42 @@ public abstract class LivePlayer implements NotificationCenter.NotificationCente
 
     /** Applies {@link #volume} to whatever plays the stream. */
     protected abstract void applyVolume();
+
+    /* Picture, for the views that take WebRTC frames. */
+
+    private org.webrtc.VideoSink displaySink;
+    private org.telegram.messenger.voip.broadcast.RtmpStreamVideoSinks rtmpSinks;
+
+    public org.webrtc.VideoSink getDisplaySink() {
+        if (this instanceof RtcLivePlayer) {
+            return ((RtcLivePlayer) this).getDisplaySink();
+        }
+        return displaySink;
+    }
+
+    public void setDisplaySink(org.webrtc.VideoSink sink) {
+        if (this instanceof RtcLivePlayer) {
+            ((RtcLivePlayer) this).setDisplaySink(sink);
+            return;
+        }
+        if (displaySink == sink) return;
+        if (this instanceof RtmpLivePlayer) {
+            final RtmpLivePlayer player = (RtmpLivePlayer) this;
+            if (rtmpSinks == null) {
+                rtmpSinks = new org.telegram.messenger.voip.broadcast.RtmpStreamVideoSinks();
+                player.setVideoOutput(rtmpSinks);
+            }
+            if (displaySink != null) {
+                rtmpSinks.removeSink(displaySink);
+            }
+            displaySink = sink;
+            if (sink != null) {
+                rtmpSinks.addSink(sink);
+            }
+        } else {
+            displaySink = sink;
+        }
+    }
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {

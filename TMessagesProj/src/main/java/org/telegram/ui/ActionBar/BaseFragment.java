@@ -8,8 +8,6 @@
 
 package org.telegram.ui.ActionBar;
 
-import static org.telegram.messenger.AndroidUtilities.dp;
-
 import android.animation.Animator;
 import android.animation.AnimatorSet;
 import android.app.Activity;
@@ -17,25 +15,28 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.RectF;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Trace;
 import android.text.TextUtils;
-import android.view.Gravity;
 import android.view.Menu;
 import android.view.MotionEvent;
-import android.view.ScrollCaptureSession;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.WebView;
 import android.view.ViewParent;
 import android.view.Window;
 import android.view.accessibility.AccessibilityManager;
 import android.widget.FrameLayout;
-import android.widget.ScrollView;
 
 import androidx.annotation.CallSuper;
 import androidx.annotation.NonNull;
@@ -43,6 +44,7 @@ import androidx.annotation.Nullable;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.graphics.Insets;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.recyclerview.widget.SimpleItemAnimator;
 
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
@@ -68,21 +70,25 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.ui.ArticleViewer;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
-import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
-import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
-import org.telegram.ui.Components.SectionsScrollView;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.Stories.StoryViewer;
+import tw.nekomimi.nekogram.settings.HuanghunWallpaperLayout;
 import org.telegram.ui.bots.BotWebViewAttachedSheet;
-import org.telegram.utils.glass.BaseFragmentSimpleGlass;
-import org.telegram.utils.glass.GlassEngine;
 
 import java.util.ArrayList;
-import java.util.HashSet;
+
+import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.helpers.CloudStorageHelper;
+import tw.nekomimi.nekogram.helpers.UserHelper;
+import tw.nekomimi.nekogram.helpers.MessageHelper;
+import tw.nekomimi.nekogram.utils.AndroidUtil;
+import xyz.nextalone.nagram.NaConfig;
 
 public abstract class BaseFragment {
+    protected SimpleActionBar simpleActionBar;
+
 
     public boolean isFinished;
     protected boolean finishing;
@@ -92,8 +98,6 @@ public abstract class BaseFragment {
     public View fragmentView;
     protected INavigationLayout parentLayout;
     protected ActionBar actionBar;
-    /** Lightweight header of the simple glass screens, used instead of {@link #actionBar} when {@link #useSimpleActionBar()}. */
-    protected SimpleActionBar simpleActionBar;
     protected boolean inPreviewMode;
     protected boolean inMenuMode;
     protected boolean inBubbleMode;
@@ -106,7 +110,6 @@ public abstract class BaseFragment {
     protected boolean fragmentBeginToShow;
     private boolean removingFromStack;
     private PreviewDelegate previewDelegate;
-    protected View navigationBarFadeView;
     protected Theme.ResourcesProvider resourceProvider;
     private boolean isFullyVisible;
 //    public ArrayList<StoryViewer> storyViewerStack;
@@ -227,7 +230,7 @@ public abstract class BaseFragment {
     public BaseFragment(Bundle args) {
         arguments = args;
         classGuid = ConnectionsManager.generateClassGuid();
-        if (BuildConfig.DEBUG_PRIVATE_VERSION) {
+        if (BuildConfig.DEBUG) {
             LeakDetector.getInstance().add(this);
         }
 
@@ -270,69 +273,7 @@ public abstract class BaseFragment {
         this.fragmentView = fragmentView;
     }
 
-    protected final GlassEngine glassEngine = new GlassEngine();
-
-    public View performCreateView(Context context) {
-        if (!BuildConfig.DEBUG_PRIVATE_VERSION) {
-            return performCreateViewImpl(context);
-        }
-
-        final String className = getClass().getSimpleName();
-        final String sectionNameBase = "Fragment#createView#";
-        final String sectionName = TextUtils.isEmpty(className) ? sectionNameBase : (sectionNameBase + className);
-        Trace.beginSection(sectionName);
-        try {
-            return performCreateViewImpl(context);
-        } finally {
-            Trace.endSection();
-        }
-    }
-
-    private View performCreateViewImpl(Context context) {
-        final View view = createView(context);
-
-        final RecyclerListView listViewForGlass = getListViewForSimpleGlass();
-        final SectionsScrollView scrollViewForGlass = getScrollViewForSimpleGlass();
-
-        listViewForSimpleGlass = listViewForGlass != null ? listViewForGlass : scrollViewForGlass;
-        if (listViewForSimpleGlass != null && view instanceof FrameLayout) {
-            final BaseFragmentSimpleGlass simpleGlass = getBaseSimpleGlass();
-
-            final View header = simpleActionBar != null ? simpleActionBar : actionBar;
-            if (listViewForGlass != null) {
-                simpleGlass.setViews((FrameLayout) view, listViewForGlass, header, resourceProvider);
-            } else if (scrollViewForGlass != null) {
-                simpleGlass.setViews((FrameLayout) view, scrollViewForGlass, header, resourceProvider);
-            }
-
-            if (useFadeDrawableForActionBar() && header != null) {
-                header.setBackground(simpleGlass.createActionBarFadeDrawable(header));
-            }
-            BaseFragmentSimpleGlass.setListViewParams(listViewForSimpleGlass, getSimpleGlassTopInset(), mSystemInsets.bottom, ActionBar.getCurrentActionBarHeight(), 0);
-
-            if (drawEdgeNavigationBar()) {
-                navigationBarFadeView = new View(context);
-                navigationBarFadeView.setBackground(simpleGlass.createNavigationBarFadeDrawable(navigationBarFadeView));
-                FrameLayout.LayoutParams lp = LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 0, Gravity.BOTTOM);
-                lp.height = mSystemInsets.bottom;
-                ((FrameLayout) view).addView(navigationBarFadeView, lp);
-            }
-        }
-
-        onViewCreated(view);
-        return view;
-    }
-
-    protected boolean useFadeDrawableForActionBar() {
-        return true;
-    }
-
-    @CallSuper
-    protected void onViewCreated(View view) {
-        glassEngine.setRoot(view);
-    }
-
-    protected View createView(Context context) {
+    public View createView(Context context) {
         return null;
     }
 
@@ -369,6 +310,12 @@ public abstract class BaseFragment {
     }
 
     public boolean isActionBarCrossfadeEnabled() {
+        if (NaConfig.INSTANCE.getBackAnimationStyle().Int() == ActionBarLayout.BACK_ANIMATION_SPRING) {
+            if (getLastStoryViewer() != null && getLastStoryViewer().attachedToParent()) {
+                return false;
+            }
+            return actionBar != null && !actionBar.isActionModeShowed();
+        }
         return actionBar != null;
     }
 
@@ -380,9 +327,6 @@ public abstract class BaseFragment {
         inPreviewMode = value;
         if (actionBar != null) {
             actionBar.setOccupyStatusBar(!inPreviewMode);
-        }
-        if (simpleActionBar != null) {
-            simpleActionBar.setOccupyStatusBar(!inPreviewMode);
         }
     }
 
@@ -398,6 +342,8 @@ public abstract class BaseFragment {
     }
 
     public void clearViews() {
+        setSettingsWallpaperViewport(null);
+        setSettingsWallpaperObserverRegistered(false);
         if (fragmentView != null) {
             ViewGroup parent = (ViewGroup) fragmentView.getParent();
             if (parent != null) {
@@ -421,10 +367,6 @@ public abstract class BaseFragment {
             }
             actionBar = null;
         }
-        if (simpleActionBar != null) {
-            AndroidUtilities.removeFromParent(simpleActionBar);
-            simpleActionBar = null;
-        }
         clearSheets();
         parentLayout = null;
     }
@@ -438,10 +380,15 @@ public abstract class BaseFragment {
     public void setParentFragment(BaseFragment fragment) {
         setParentLayout(fragment.parentLayout);
         fragmentView = createView(parentLayout.getView().getContext());
+        if (NekoConfig.disableVibration.Bool()) {
+            AndroidUtil.disableHapticFeedback(fragmentView);
+        }
     }
 
     public void setParentLayout(INavigationLayout layout) {
         if (parentLayout != layout) {
+            setSettingsWallpaperViewport(null);
+            setSettingsWallpaperObserverRegistered(false);
             parentLayout = layout;
             inBubbleMode = parentLayout != null && parentLayout.isInBubbleMode();
             if (fragmentView != null) {
@@ -475,16 +422,7 @@ public abstract class BaseFragment {
                     actionBar = null;
                 }
             }
-            if (simpleActionBar != null && parentLayout != null && parentLayout.getView().getContext() != simpleActionBar.getContext()) {
-                AndroidUtilities.removeFromParent(simpleActionBar);
-                simpleActionBar = null;
-            }
-            if (parentLayout != null && useSimpleActionBar()) {
-                if (simpleActionBar == null) {
-                    simpleActionBar = createSimpleActionBar(parentLayout.getView().getContext());
-                    simpleActionBar.setMenuOverlayProvider(this::getSimpleMenuOverlay);
-                }
-            } else if (parentLayout != null && actionBar == null) {
+            if (parentLayout != null && actionBar == null) {
                 actionBar = createActionBar(parentLayout.getView().getContext());
                 if (actionBar != null) {
                     actionBar.parentFragment = this;
@@ -493,84 +431,13 @@ public abstract class BaseFragment {
         }
     }
 
-    /**
-     * Screens with simple glass header return true to get {@link #simpleActionBar} instead of {@link #actionBar}.
-     * Warn: the result must not change after the fragment is created.
-     */
-    protected boolean useSimpleActionBar() {
-        return false;
-    }
-
-    /**
-     * Whether an {@link org.telegram.ui.Components.ItemOptions} item lifted out of this screen's content passes under the
-     * views declaring themselves {@link org.telegram.ui.Components.ItemOptions.ScrimOccluder} (glass pills floating over
-     * the content) instead of being clipped to the content's rect. For screens whose content runs under its header.
-     */
-    public boolean clipsScrimUnderOccluders() {
-        return false;
-    }
-
-    public SimpleActionBar createSimpleActionBar(Context context) {
-        final SimpleActionBar simpleActionBar = new SimpleActionBar(context, getResourceProvider());
-        if (inPreviewMode || inBubbleMode || parentLayout != null && parentLayout.isLayersLayout()) {
-            simpleActionBar.setOccupyStatusBar(false);
-        }
-        return simpleActionBar;
-    }
-
-    @Nullable
-    public SimpleActionBar getSimpleActionBar() {
-        return simpleActionBar;
-    }
-
-    private SimpleActionBarMenuOverlay simpleMenuOverlay;
-
-    /**
-     * The layer where the menus of {@link #simpleActionBar} open, above the content and the header.
-     * Created on first use in the root {@link FrameLayout} of the screen (or the parent of the header).
-     */
-    @Nullable
-    private BaseFragment simpleMenuOverlayHost;
-
-    /**
-     * A fragment shown inside another one (a page of the main tabs) opens its menus in the host's overlay:
-     * over the host's views too (the tabs), dimmed with the rest of the screen.
-     */
-    public void setSimpleMenuOverlayHost(@Nullable BaseFragment host) {
-        simpleMenuOverlayHost = host;
-    }
-
-    @Nullable
-    public SimpleActionBarMenuOverlay getSimpleMenuOverlay() {
-        if (simpleMenuOverlayHost != null && simpleMenuOverlayHost.fragmentView != null) {
-            return simpleMenuOverlayHost.getSimpleMenuOverlay();
-        }
-        final ViewGroup root;
-        if (fragmentView instanceof FrameLayout) {
-            root = (ViewGroup) fragmentView;
-        } else if (simpleActionBar != null && simpleActionBar.getParent() instanceof FrameLayout) {
-            root = (ViewGroup) simpleActionBar.getParent();
-        } else {
-            return null;
-        }
-        if (simpleMenuOverlay == null || simpleMenuOverlay.getParent() != root) {
-            if (simpleMenuOverlay != null) {
-                simpleMenuOverlay.close(false);
-                AndroidUtilities.removeFromParent(simpleMenuOverlay);
-            }
-            simpleMenuOverlay = new SimpleActionBarMenuOverlay(root.getContext());
-            root.addView(simpleMenuOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        }
-        return simpleMenuOverlay;
-    }
-
     public ActionBar createActionBar(Context context) {
         ActionBar actionBar = new ActionBar(context, getResourceProvider());
-        ThemeBind.backgroundColor(actionBar, Theme.key_actionBarDefault, themedColors);
-        ThemeBind.actionBarItemsBackgroundColor(actionBar, Theme.key_actionBarDefaultSelector, themedColors, false);
-        ThemeBind.actionBarItemsBackgroundColor(actionBar, Theme.key_actionBarActionModeDefaultSelector, themedColors, true);
-        ThemeBind.actionBarItemsColor(actionBar, Theme.key_actionBarDefaultIcon, themedColors, false);
-        ThemeBind.actionBarItemsColor(actionBar, Theme.key_actionBarActionModeDefaultIcon, themedColors, true);
+        actionBar.setBackgroundColor(getThemedColor(Theme.key_actionBarDefault));
+        actionBar.setItemsBackgroundColor(getThemedColor(Theme.key_actionBarDefaultSelector), false);
+        actionBar.setItemsBackgroundColor(getThemedColor(Theme.key_actionBarActionModeDefaultSelector), true);
+        actionBar.setItemsColor(getThemedColor(Theme.key_actionBarDefaultIcon), false);
+        actionBar.setItemsColor(getThemedColor(Theme.key_actionBarActionModeDefaultIcon), true);
         if (inPreviewMode || inBubbleMode || parentLayout != null && parentLayout.isLayersLayout()) {
             actionBar.setOccupyStatusBar(false);
         }
@@ -641,18 +508,17 @@ public abstract class BaseFragment {
 
     @CallSuper
     public void onFragmentDestroy() {
+        setSettingsWallpaperViewport(null);
+        setSettingsWallpaperObserverRegistered(false);
         getConnectionsManager().cancelRequestsForGuid(classGuid);
         getMessagesStorage().cancelTasksForGuid(classGuid);
         isFinished = true;
         if (actionBar != null) {
             actionBar.setEnabled(false);
         }
-        if (simpleActionBar != null) {
-            simpleActionBar.setEnabled(false);
-        }
 
         if (hasForceLightStatusBar() && !AndroidUtilities.isTablet() && getParentLayout().getLastFragment() == this && getParentActivity() != null && !finishing) {
-            AndroidUtilities.setLightStatusBar(getParentActivity(), Theme.getColor(Theme.key_actionBarDefault) == Color.WHITE);
+            AndroidUtilities.setLightStatusBar(getParentActivity(), ColorUtils.calculateLuminance(Theme.getColor(Theme.key_actionBarDefault)) > 0.7f);
         }
 
         if (sheetsStack != null) {
@@ -680,6 +546,7 @@ public abstract class BaseFragment {
     @CallSuper
     public void onResume() {
         isPaused = false;
+        applySettingsGlassWallpaper();
         if (actionBar != null) {
             actionBar.onResume();
         }
@@ -689,13 +556,490 @@ public abstract class BaseFragment {
         }
     }
 
+    /** Apply the settings wallpaper consistently to legacy settings fragments. */
+    private void applySettingsGlassWallpaper() {
+        if (fragmentView == null
+                || fragmentView instanceof org.telegram.ui.Components.LoginBackgroundLayout
+                || fragmentView instanceof HuanghunWallpaperLayout) {
+            // Pages that own a wallpaper-backed root (login, NekoX settings, Huanghun
+            // feature screens) paint the wallpaper themselves, including the area
+            // behind the action bar. Applying the legacy surface on top would only
+            // add a second, misaligned wallpaper layer.
+            return;
+        }
+        final String name = getClass().getName();
+        boolean huanghunServiceScreen = name.equals("com.Huanghun.HuanghunServiceActivity")
+                || name.equals("com.Huanghun.HuanghunDeviceDetailsActivity");
+        if ((!name.startsWith("org.telegram.ui.") && !huanghunServiceScreen) || name.equals("org.telegram.ui.SettingsActivity")) return;
+        final String simpleName = name.substring(name.lastIndexOf('.') + 1);
+        // This covers the complete Settings -> Chat through Power Saving
+        // navigation chain, including child screens opened from those entries.
+        final boolean namedGlassPage = simpleName.contains("Settings") || simpleName.contains("Privacy")
+                || simpleName.contains("Stickers") || simpleName.contains("Theme")
+                || simpleName.contains("Sessions") || simpleName.contains("LanguageSelect")
+                || simpleName.contains("Passcode") || simpleName.contains("Passkeys")
+                || simpleName.contains("TwoStepVerification") || simpleName.contains("DataAutoDownload")
+                || simpleName.contains("DataUsage") || simpleName.contains("Notifications")
+                || simpleName.contains("ArchiveSettings") || simpleName.contains("Cache")
+                || simpleName.contains("Filter") || simpleName.contains("Proxy")
+                || simpleName.contains("QuickReplies") || simpleName.contains("SaveToGallery")
+                || simpleName.contains("LiteMode") || simpleName.contains("AutoDeleteMessages")
+                || simpleName.contains("WallpapersList") || simpleName.contains("PeerColor")
+                || simpleName.contains("Reactions") || simpleName.contains("PinnedReactions")
+                || simpleName.contains("Logout")
+                || simpleName.contains("HuanghunService") || simpleName.contains("HuanghunDeviceDetails");
+        // Huanghun iOS 液态水晶：不再只靠类名白名单。
+        // 液态玻璃开关打开时，任何“还没有自己背景”（透明底）或仍是白底/灰底的
+        // 页面都纳入玻璃化；开关关闭时完全回到原来的白名单行为，便于回退。
+        if (!namedGlassPage
+                && !(org.telegram.ui.Components.blur3.HuanghunLiquidGlass.isEnabled()
+                        && needsLiquidGlassSurface(fragmentView))) return;
+        // 已经有自己玻璃标题栏的页面（聊天、主界面、话题、统计等）由各自的
+        // setupGlass / setDrawBlurBackground 处理。再在这里铺一层壁纸切片
+        // 只会重复绘制壁纸，表现为标题栏错位和滚动闪烁。
+        if (actionBar != null && actionBar.hasOwnGlassSurface()) return;
+
+        setSettingsWallpaperObserverRegistered(true);
+        // Never wait for the wallpaper worker on the UI thread. Keep the native
+        // background until it is ready, including on unusually slow devices.
+        final Drawable cachedWallpaper = Theme.getCachedWallpaperNonBlocking();
+        if (cachedWallpaper == null) {
+            if (wallpaperApplyAttempt < 4) {
+                wallpaperApplyAttempt++;
+                final View retryTarget = fragmentView;
+                retryTarget.postDelayed(() -> {
+                    if (fragmentView == retryTarget && !isPaused && !isFinished) {
+                        applySettingsGlassWallpaper();
+                    }
+                }, 220);
+            }
+            return;
+        }
+        wallpaperApplyAttempt = 0;
+
+        // Both surfaces normally share the same page container. Use that moving
+        // container as the viewport: measuring against the stationary navigation
+        // layout would include the transient horizontal offset during transitions.
+        // A hardware display list can otherwise keep the cropped first frame after
+        // the transition, leaving an uncovered strip at the edge of the action bar.
+        View wallpaperViewport = findSettingsWallpaperViewport();
+        setSettingsWallpaperViewport(wallpaperViewport);
+        final int scrim = Theme.isCurrentThemeDark() ? 0x1F000000 : 0x14FFFFFF;
+        boolean rootWallpaperMatches = isWallpaperViewportDrawable(fragmentView.getBackground(), cachedWallpaper, fragmentView, wallpaperViewport);
+        boolean actionBarWallpaperMatches = false;
+        if (actionBar != null) {
+            Drawable currentActionBarBackground = actionBar.getBackground();
+            if (currentActionBarBackground instanceof LayerDrawable) {
+                LayerDrawable layers = (LayerDrawable) currentActionBarBackground;
+                actionBarWallpaperMatches = layers.getNumberOfLayers() >= 2
+                        && isWallpaperViewportDrawable(layers.getDrawable(0), cachedWallpaper, actionBar, wallpaperViewport)
+                        && layers.getDrawable(1) instanceof ColorDrawable
+                        && ((ColorDrawable) layers.getDrawable(1)).getColor() == scrim;
+            }
+        }
+        if (!rootWallpaperMatches) {
+            Drawable rootWallpaper = createWallpaperViewportDrawable(cachedWallpaper, fragmentView, wallpaperViewport);
+            if (rootWallpaper == null) {
+                rootWallpaper = cloneWallpaperForView(cachedWallpaper, fragmentView);
+            }
+            if (rootWallpaper == null) {
+                rootWallpaper = cachedWallpaper;
+            }
+            fragmentView.setBackground(rootWallpaper);
+        }
+        glassWallpaperRoots.put(fragmentView, Boolean.TRUE);
+        if (actionBar != null) {
+            glassWallpaperRoots.put(actionBar, Boolean.TRUE);
+        }
+        // Motion wallpapers are shared by Theme and cannot be cloned. Rebind the
+        // animation owner on resume even when both viewport wrappers were reused.
+        if (cachedWallpaper instanceof org.telegram.ui.Components.MotionBackgroundDrawable) {
+            bindWallpaperAnimation(cachedWallpaper, wallpaperViewport);
+        }
+        if (getParentActivity() != null && getParentActivity().getWindow() != null) {
+            getParentActivity().getWindow().setStatusBarColor(Color.TRANSPARENT);
+        }
+        if (actionBar != null) {
+            actionBar.disableAdaptiveBackground();
+            if (!actionBarWallpaperMatches) {
+                Drawable actionBarWallpaper = createWallpaperViewportDrawable(cachedWallpaper, actionBar, wallpaperViewport);
+                if (actionBarWallpaper != null) {
+                    actionBar.setWallpaperBackground(new LayerDrawable(new Drawable[]{
+                            actionBarWallpaper,
+                            new ColorDrawable(scrim)
+                    }));
+                } else {
+                    actionBar.setBackgroundColor(getThemedColor(Theme.key_actionBarDefault));
+                }
+            }
+            actionBar.setCastShadows(false);
+        }
+        applyTransparentSettingsSections(fragmentView);
+        clearOpaqueSettingsFills(fragmentView);
+        // Native settings lists may bind their first cells after onResume().
+        // Perform one cleanup after that initial layout, but never mutate
+        // backgrounds from a per-frame drawing callback: doing so races
+        // RecyclerView/blurred wallpaper rendering and briefly exposes the
+        // window black fallback on every scroll frame.
+        final View targetView = fragmentView;
+        targetView.post(() -> {
+            if (fragmentView == targetView && !isPaused && !isFinished && targetView.getParent() != null) {
+                clearOpaqueSettingsFills(targetView);
+            }
+        });
+    }
+
+    protected final boolean refreshSettingsGlassWallpaper() {
+        Drawable oldRootBackground = fragmentView != null ? fragmentView.getBackground() : null;
+        Drawable oldActionBarBackground = actionBar != null ? actionBar.getBackground() : null;
+        applySettingsGlassWallpaper();
+        return fragmentView != null && oldRootBackground != fragmentView.getBackground()
+                || actionBar != null && oldActionBarBackground != actionBar.getBackground();
+    }
+
+    private int wallpaperApplyAttempt;
+    private View settingsWallpaperViewport;
+    private boolean settingsWallpaperObserverRegistered;
+    private final NotificationCenter.NotificationCenterDelegate settingsWallpaperObserver = (id, account, args) ->
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!isPaused && !isFinished && fragmentView != null) {
+                    applySettingsGlassWallpaper();
+                    invalidateSettingsWallpaper();
+                }
+            });
+    private final View.OnLayoutChangeListener settingsWallpaperLayoutListener = (view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+        if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+            invalidateSettingsWallpaper();
+        }
+    };
+
+    private void setSettingsWallpaperObserverRegistered(boolean registered) {
+        if (settingsWallpaperObserverRegistered == registered) {
+            return;
+        }
+        settingsWallpaperObserverRegistered = registered;
+        if (registered) {
+            NotificationCenter.getGlobalInstance().addObserver(settingsWallpaperObserver, NotificationCenter.didSetNewWallpapper);
+        } else {
+            NotificationCenter.getGlobalInstance().removeObserver(settingsWallpaperObserver, NotificationCenter.didSetNewWallpapper);
+        }
+    }
+
+    private View findSettingsWallpaperViewport() {
+        if (actionBar == null) {
+            ViewParent parent = fragmentView.getParent();
+            if (parent instanceof View) {
+                return (View) parent;
+            }
+        } else {
+            // The action bar is usually a sibling, but some settings pages put
+            // it inside the fragment. Find their nearest shared view in both cases.
+            for (View candidate = fragmentView; candidate != null; ) {
+                for (View current = actionBar; current != null; ) {
+                    if (candidate == current) {
+                        return candidate;
+                    }
+                    ViewParent parent = current.getParent();
+                    current = parent instanceof View ? (View) parent : null;
+                }
+                ViewParent parent = candidate.getParent();
+                candidate = parent instanceof View ? (View) parent : null;
+            }
+        }
+        if (parentLayout != null && parentLayout.getView() != null) {
+            return parentLayout.getView();
+        }
+        View root = fragmentView.getRootView();
+        return root != null ? root : fragmentView;
+    }
+
+    private void setSettingsWallpaperViewport(@Nullable View viewport) {
+        if (settingsWallpaperViewport == viewport) {
+            return;
+        }
+        if (settingsWallpaperViewport != null) {
+            settingsWallpaperViewport.removeOnLayoutChangeListener(settingsWallpaperLayoutListener);
+        }
+        settingsWallpaperViewport = viewport;
+        if (viewport != null) {
+            viewport.addOnLayoutChangeListener(settingsWallpaperLayoutListener);
+        }
+    }
+
+    /** Re-record wallpaper surfaces after window resizing or a navigation transition. */
+    void invalidateSettingsWallpaper() {
+        if (fragmentView == null || !(glassWallpaperRoots.containsKey(fragmentView)
+                || fragmentView instanceof HuanghunWallpaperLayout)) {
+            return;
+        }
+        if (fragmentView instanceof HuanghunWallpaperLayout) {
+            HuanghunWallpaperLayout wallpaperLayout = (HuanghunWallpaperLayout) fragmentView;
+            wallpaperLayout.invalidateBackground();
+            wallpaperLayout.invalidateBlur();
+        }
+        fragmentView.invalidate();
+        if (actionBar != null) {
+            actionBar.invalidate();
+        }
+    }
+
+    /** Roots that paint the settings wallpaper themselves; theme refreshes must not repaint them. */
+    private static final java.util.WeakHashMap<View, Boolean> glassWallpaperRoots = new java.util.WeakHashMap<>();
+    /** Recycler lists that already received the glass section renderer and child cleanup. */
+    private static final java.util.WeakHashMap<View, Boolean> glassSettingsLists = new java.util.WeakHashMap<>();
+
+    public static boolean isInGlassPage(@Nullable View view) {
+        View current = view;
+        while (current != null) {
+            if (glassWallpaperRoots.containsKey(current)) {
+                return true;
+            }
+            final ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        return false;
+    }
+
+    /**
+     * 页面根视图是否还是“白底 / 黑底”：背景是主题 surface 的不透明纯色。
+     *
+     * <p>这类页面正是需要换成 iOS 液态水晶玻璃的页面。判断只读背景，不改任何
+     * 状态；任何异常都按“不是纯色”处理，因此不会因为某个自定义 Drawable
+     * 抛错而影响页面打开。</p>
+     */
+    private boolean needsLiquidGlassSurface(@Nullable View view) {
+        if (view == null) {
+            return false;
+        }
+        final Drawable background;
+        try {
+            background = view.getBackground();
+        } catch (Throwable error) {
+            FileLog.e(error);
+            return false;
+        }
+        if (!(background instanceof ColorDrawable)) {
+            // 自绘背景（聊天壁纸、相册、画布）不碰，避免重复铺层和错位。
+            return false;
+        }
+        final int color;
+        try {
+            color = ((ColorDrawable) background).getColor();
+        } catch (Throwable error) {
+            FileLog.e(error);
+            return false;
+        }
+        // 透明底说明这个页面还没有自己的底 —— ActionBarLayout 现在给页面铺的
+        // 就是 Color.TRANSPARENT，这类页面正是需要壁纸的那一类。
+        // 半透明底则说明已经有玻璃层，保持原样。
+        if (Color.alpha(color) == 0) {
+            return true;
+        }
+        if (Color.alpha(color) < 254) {
+            return false;
+        }
+        // 仍然是白底 / 灰底的页面：正是用户看到“一整片白”的地方。
+        return sameRgb(color, Theme.getColor(Theme.key_windowBackgroundWhite, getResourceProvider()))
+                || sameRgb(color, Theme.getColor(Theme.key_windowBackgroundGray, getResourceProvider()));
+    }
+
+    private static boolean sameRgb(int a, int b) {
+        return Color.red(a) == Color.red(b)
+                && Color.green(a) == Color.green(b)
+                && Color.blue(a) == Color.blue(b);
+    }
+    @Nullable
+    private Drawable cloneWallpaperForView(@NonNull Drawable source, @NonNull View target) {
+        Drawable.ConstantState constantState = source.getConstantState();
+        if (constantState == null) {
+            return null;
+        }
+        try {
+            return constantState.newDrawable(target.getResources()).mutate();
+        } catch (Throwable error) {
+            FileLog.e(error);
+            return null;
+        }
+    }
+
+    @Nullable
+    private Drawable createWallpaperViewportDrawable(@NonNull Drawable source, @NonNull View target, @NonNull View viewport) {
+        Drawable wallpaper = cloneWallpaperForView(source, target);
+        if (wallpaper == null) {
+            wallpaper = source;
+        }
+        bindWallpaperAnimation(wallpaper, viewport);
+        return new WallpaperViewportDrawable(wallpaper, source, target, viewport);
+    }
+
+    private void bindWallpaperAnimation(@NonNull Drawable wallpaper, @NonNull View viewport) {
+        // LayoutContainer instances are swapped/reused during navigation. Keep the
+        // shared motion drawable's callback on the stable navigation layout instead
+        // of leaving it attached to a hidden, recycled page container.
+        View owner = parentLayout != null && parentLayout.getView() != null ? parentLayout.getView() : viewport;
+        wallpaper.setCallback(owner);
+        if (wallpaper instanceof org.telegram.ui.Components.MotionBackgroundDrawable) {
+            ((org.telegram.ui.Components.MotionBackgroundDrawable) wallpaper).setParentView(owner);
+        }
+    }
+
+    private boolean isWallpaperViewportDrawable(@Nullable Drawable drawable, @NonNull Drawable source, @NonNull View target, @NonNull View viewport) {
+        if (!(drawable instanceof WallpaperViewportDrawable)) {
+            return false;
+        }
+        WallpaperViewportDrawable wallpaper = (WallpaperViewportDrawable) drawable;
+        return wallpaper.source == source && wallpaper.target == target && wallpaper.viewport == viewport;
+    }
+
+    /** Draw one clipped part of a wallpaper against a shared full-page coordinate system. */
+    private static final class WallpaperViewportDrawable extends Drawable {
+        private final Drawable wallpaper;
+        private final Drawable source;
+        private final View target;
+        private final View viewport;
+
+        private WallpaperViewportDrawable(Drawable wallpaper, Drawable source, View target, View viewport) {
+            this.wallpaper = wallpaper;
+            this.source = source;
+            this.target = target;
+            this.viewport = viewport;
+        }
+
+        @Override
+        public void draw(@NonNull Canvas canvas) {
+            final Rect bounds = getBounds();
+            if (bounds.isEmpty()) {
+                return;
+            }
+            int width = viewport.getWidth();
+            int height = viewport.getHeight();
+            if (width <= 0) {
+                width = Math.max(target.getWidth(), bounds.width());
+            }
+            if (height <= 0) {
+                height = Math.max(target.getHeight(), bounds.height());
+            }
+
+            Matrix targetToViewport = new Matrix();
+            target.transformMatrixToGlobal(targetToViewport);
+            viewport.transformMatrixToLocal(targetToViewport);
+            float[] targetOrigin = {0, 0};
+            targetToViewport.mapPoints(targetOrigin);
+            final Rect previousBounds = wallpaper.copyBounds();
+            final int saveCount = canvas.save();
+            try {
+                // Motion wallpapers do not consistently honor a non-zero bounds
+                // origin. Translate the canvas instead, so bitmap, gradient and
+                // motion drawables all use the same full-viewport coordinates.
+                canvas.translate(bounds.left - targetOrigin[0], bounds.top - targetOrigin[1]);
+                wallpaper.setBounds(0, 0, width, height);
+                wallpaper.draw(canvas);
+            } finally {
+                canvas.restoreToCount(saveCount);
+                wallpaper.setBounds(previousBounds);
+            }
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            wallpaper.setAlpha(alpha);
+            invalidateSelf();
+        }
+
+        @Override
+        public void setColorFilter(@Nullable ColorFilter colorFilter) {
+            wallpaper.setColorFilter(colorFilter);
+            invalidateSelf();
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    /** Replace the legacy opaque white section renderer only on wallpaper-backed settings pages. */
+    private void applyTransparentSettingsSections(View view) {
+        if (view instanceof WebView) {
+            return;
+        }
+        if (view instanceof RecyclerListView) {
+            RecyclerListView listView = (RecyclerListView) view;
+            if (!glassSettingsLists.containsKey(listView)) {
+                glassSettingsLists.put(listView, Boolean.TRUE);
+                // Cells are recycled and rebound while scrolling; a one-shot cleanup in
+                // onResume leaves every newly bound white cell visible.
+                listView.addOnChildAttachStateChangeListener(new RecyclerListView.OnChildAttachStateChangeListener() {
+                    @Override
+                    public void onChildViewAttachedToWindow(@NonNull View child) {
+                        clearOpaqueSettingsFills(child);
+                    }
+
+                    @Override
+                    public void onChildViewDetachedFromWindow(@NonNull View child) {
+                    }
+                });
+            }
+            // Wallpaper-backed glass rows are translucent. RecyclerView's default
+            // change cross-fade draws old and new holders over one another, which
+            // appears as ghosted text and panels during async refreshes.
+            if (listView.getItemAnimator() instanceof SimpleItemAnimator) {
+                ((SimpleItemAnimator) listView.getItemAnimator()).setSupportsChangeAnimations(false);
+            }
+            final Paint glassPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            listView.setSections(
+                    sectionView -> !(sectionView instanceof org.telegram.ui.Cells.ShadowSectionCell),
+                    AndroidUtilities.dp(12),
+                    AndroidUtilities.dp(16),
+                    (canvas, rect, topRadius, bottomRadius, alpha) -> {
+                        int baseColor = Theme.getColor(Theme.key_windowBackgroundWhite, getResourceProvider());
+                        boolean darkSurface = ColorUtils.calculateLuminance(baseColor) < 0.5f;
+                        int glassAlpha = Math.round((darkSurface ? 0x26 : 0x20) * alpha);
+                        glassPaint.setColor(ColorUtils.setAlphaComponent(baseColor, glassAlpha));
+                        float radius = Math.max(topRadius, bottomRadius);
+                        canvas.drawRoundRect(rect, radius, radius, glassPaint);
+                    },
+                    false
+            );
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                applyTransparentSettingsSections(group.getChildAt(i));
+            }
+        }
+    }
+
+    private void clearOpaqueSettingsFills(View view) {
+        // WebView owns an internal rendering hierarchy; its page background is
+        // controlled by the HTML/CSS and must not be rewritten recursively.
+        if (view instanceof WebView) {
+            return;
+        }
+        if (view != fragmentView && view.getBackground() instanceof ColorDrawable) {
+            final int color = ((ColorDrawable) view.getBackground()).getColor();
+            // 液态水晶开启后，这两个根背景 key 返回的是半透明玻璃色，而 View 上
+            // 残留的仍然是旧的不透明纯白/纯灰。直接比较 ARGB 永远不相等，
+            // 白底就清不掉；按 RGB 比较才能把白底、灰底真的刷成透明。
+            if (sameRgb(color, Theme.getColor(Theme.key_windowBackgroundWhite, getResourceProvider()))
+                    || sameRgb(color, Theme.getColor(Theme.key_windowBackgroundGray, getResourceProvider()))) {
+                view.setBackgroundColor(Color.TRANSPARENT);
+            }
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                clearOpaqueSettingsFills(group.getChildAt(i));
+            }
+        }
+    }
+
     @CallSuper
     public void onPause() {
+        setSettingsWallpaperViewport(null);
+        setSettingsWallpaperObserverRegistered(false);
         if (actionBar != null) {
             actionBar.onPause();
-        }
-        if (simpleMenuOverlay != null) {
-            simpleMenuOverlay.close(false);
         }
         isPaused = true;
         try {
@@ -739,22 +1083,7 @@ public abstract class BaseFragment {
 
     }
 
-    /**
-     * Closes a menu open in the screen's overlay. A back press must close it first: a focused text field in it
-     * (a search of the menu) keeps the keys, so the press reaches the screen (or its sheet) instead of the overlay.
-     */
-    public boolean closeOpenMenuOverlay(boolean invoked) {
-        if (simpleMenuOverlay != null && simpleMenuOverlay.isOpened()) {
-            if (invoked) simpleMenuOverlay.close(true);
-            return true;
-        }
-        return false;
-    }
-
     public boolean onBackPressed(boolean invoked) {
-        if (closeOpenMenuOverlay(invoked)) {
-            return false;
-        }
         if (hasShownSheet()) {
             if (invoked) closeSheet();
             return false;
@@ -917,8 +1246,8 @@ public abstract class BaseFragment {
         AccessibilityManager mgr = (AccessibilityManager) ApplicationLoader.applicationContext.getSystemService(Context.ACCESSIBILITY_SERVICE);
         if (mgr.isEnabled()) {
             ActionBar actionBar = getActionBar();
-            if (actionBar != null || simpleActionBar != null) {
-                String title = actionBar != null ? actionBar.getTitle() : simpleActionBar.getTitle();
+            if (actionBar != null) {
+                String title = actionBar.getTitle();
                 if (!TextUtils.isEmpty(title)) {
                     setParentActivityTitle(title);
                 }
@@ -1047,18 +1376,6 @@ public abstract class BaseFragment {
         return false;
     }
 
-    /**
-     * Called on every theme color update (each frame of a theme animation, and after a theme change), after the views
-     * of every window were updated by {@link ThemeBind#updateAll}. Recolor here whatever is not a view binding or a
-     * {@link Theme.Colorable}: map styles, popup menus, cached bitmaps, ...
-     */
-    public void onThemeColorsChanged() {
-    }
-
-    /** theme editor: color keys this page shows that no ThemeBind binding / Theme.Colorable view on screen reports */
-    public void addThemeColorKeys(HashSet<Integer> keys) {
-    }
-
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         return new ArrayList<>();
     }
@@ -1137,6 +1454,18 @@ public abstract class BaseFragment {
         }
     }
 
+    public MessageHelper getMessageHelper() {
+        return getAccountInstance().getMessageHelper();
+    }
+
+    public UserHelper getUserHelper() {
+        return getAccountInstance().getUserHelper();
+    }
+
+    public CloudStorageHelper getCloudStorageHelper() {
+        return getAccountInstance().getCloudStorageHelper();
+    }
+
     public void saveKeyboardPositionBeforeTransition() {
 
     }
@@ -1191,7 +1520,7 @@ public abstract class BaseFragment {
                 super.onCreate(savedInstanceState);
                 actionBarLayout[0].setWindow(bottomSheet[0].getWindow());
                 if (params == null || !params.occupyNavigationBar) {
-                    fixNavigationBarKey(Theme.key_dialogBackgroundGray);
+                    fixNavigationBar(Theme.getColor(Theme.key_dialogBackgroundGray, fragment.getResourceProvider()));
                 } else {
                     AndroidUtilities.setLightNavigationBar(bottomSheet[0], true);
                 }
@@ -1212,15 +1541,6 @@ public abstract class BaseFragment {
                         if (!lastFragment.isSwipeBackEnabled(event)) {
                             return false;
                         }
-                        // as in ActionBarLayout: a row that can scroll back under the finger takes the swipe
-                        final View root = lastFragment.getFragmentView();
-                        if (event != null && root instanceof ViewGroup && root.isAttachedToWindow()) {
-                            final int[] location = new int[2];
-                            root.getLocationOnScreen(location);
-                            if (ActionBarLayout.findScrollingChild((ViewGroup) root, event.getRawX() - location[0], event.getRawY() - location[1]) != null) {
-                                return false;
-                            }
-                        }
                     }
                     return true;
                 }
@@ -1230,13 +1550,6 @@ public abstract class BaseFragment {
             @Override
             public void onBackPressed() {
                 if (actionBarLayout[0] == null || actionBarLayout[0].getFragmentStack().size() <= 1) {
-                    // the screen's open menu or its header's search field closes first, the sheet stays
-                    if (actionBarLayout[0] != null && !actionBarLayout[0].getFragmentStack().isEmpty()) {
-                        final BaseFragment fragment = actionBarLayout[0].getFragmentStack().get(0);
-                        if (fragment.closeOpenMenuOverlay(true) || fragment.simpleActionBar != null && fragment.simpleActionBar.onBackPressed()) {
-                            return;
-                        }
-                    }
                     super.onBackPressed();
                 } else {
                     actionBarLayout[0].onBackPressed();
@@ -1287,19 +1600,6 @@ public abstract class BaseFragment {
 
     public int getThemedColor(int key) {
         return Theme.getColor(key, getResourceProvider());
-    }
-
-    /**
-     * Theme provider for ThemeBind bindings that resolves through getThemedColor() (subclasses override it). A named
-     * class held by this fragment (not a lambda): bindings keep it weakly, so it lives exactly as long as the fragment.
-     */
-    private final Theme.ResourcesProvider themedColors = new ThemedColors();
-
-    private class ThemedColors implements Theme.ResourcesProvider {
-        @Override
-        public int getColor(int key) {
-            return getThemedColor(key);
-        }
     }
 
     public Paint getThemedPaint(String paintKey) {
@@ -1393,8 +1693,6 @@ public abstract class BaseFragment {
         int key = Theme.key_actionBarDefault;
         if (actionBar != null && actionBar.isActionModeShowed()) {
             key = Theme.key_actionBarActionModeDefault;
-        } else if (simpleActionBar != null) {
-            key = Theme.key_windowBackgroundGray;
         }
         if (resourcesProvider != null) {
             color = resourcesProvider.getColorOrDefault(key);
@@ -1541,53 +1839,6 @@ public abstract class BaseFragment {
         return storyViewer;
     }
 
-    private @Nullable BaseFragmentSimpleGlass simpleGlass;
-
-    protected BaseFragmentSimpleGlass getBaseSimpleGlass() {
-        if (simpleGlass == null) {
-            simpleGlass = new BaseFragmentSimpleGlass(glassEngine, () -> getThemedColor(Theme.key_windowBackgroundGray));
-        }
-        return simpleGlass;
-    }
-
-    /**
-     * A bulletin of this screen with the simple glass goes on its glass, like the header; its usual background stays on
-     * other screens, or when the bulletin has a background of its own.
-     */
-    public void setupBulletinGlass(@NonNull Bulletin bulletin) {
-        final Bulletin.Layout layout = bulletin.getLayout();
-        if (simpleGlass == null || fragmentView == null || layout == null || !layout.canHaveGlassBackground()) {
-            return;
-        }
-        final BlurredBackgroundDrawable glass = simpleGlass.factory.create(layout)
-            .setColorProvider(BlurredBackgroundProviderImpl.bulletin(getResourceProvider()))
-            .setRadius(dp(bulletin.isPillStyle() ? 24 : 16));
-        layout.setGlassBackground(glass, () -> glassEngine.unregisterDrawable(glass));
-    }
-
-    /**
-     * A glass of the parent over this fragment, e.g. the tabs, on the capture of the simple glass: its area in the
-     * coordinates of the fragment's view, null for none. Does nothing without the simple glass.
-     */
-    public void setParentGlass(@Nullable RectF position, @Nullable Runnable onCaptured) {
-        if (simpleGlass != null) {
-            glassEngine.setExternalCapturePosition(position);
-            simpleGlass.setOnCaptured(onCaptured);
-        }
-    }
-
-    private ViewGroup listViewForSimpleGlass;
-
-    @Nullable
-    protected RecyclerListView getListViewForSimpleGlass() {
-        return null;
-    }
-
-    @Nullable
-    protected SectionsScrollView getScrollViewForSimpleGlass() {
-        return null;
-    }
-
 
     public void setTitleOverlayTextIfActionBarAttached(String title, int titleId, Runnable action) {
         if (actionBar != null && actionBar.shouldAddToContainer()) {
@@ -1703,33 +1954,8 @@ public abstract class BaseFragment {
         return isSupportEdgeToEdge();
     }
 
-    protected Insets mSystemInsets = Insets.NONE;
-
-    /**
-     * The top inset of a simple glass list: the header's. A header occupying the status bar keeps its row under it even
-     * where the window gives the fragment no top inset (a sheet), and the list starts under that row.
-     */
-    private int getSimpleGlassTopInset() {
-        if (simpleActionBar != null && simpleActionBar.getOccupyStatusBar()) {
-            return Math.max(mSystemInsets.top, AndroidUtilities.statusBarHeight);
-        }
-        return mSystemInsets.top;
-    }
-
     public WindowInsetsCompat onInsetsInternal(@NonNull View view, @NonNull WindowInsetsCompat windowInsets) {
-        // stable: bars hidden over the fragment (the photo viewer hiding its controls) do not move its content
-        // away from the headers, which keep their place under the status bar
-        final Insets insets = AndroidUtilities.getDefaultWindowInsets(windowInsets, false);
-        mSystemInsets = insets;
-        if (listViewForSimpleGlass != null) {
-            BaseFragmentSimpleGlass.setListViewParams(listViewForSimpleGlass, getSimpleGlassTopInset(), mSystemInsets.bottom, ActionBar.getCurrentActionBarHeight(), 0);
-        }
-        if (navigationBarFadeView != null) {
-            final int visibility = mSystemInsets.bottom >= dp(40) ? View.VISIBLE : View.GONE;
-            navigationBarFadeView.getLayoutParams().height = mSystemInsets.bottom;
-            navigationBarFadeView.setVisibility(visibility);
-        }
-
+        final Insets insets = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars() | WindowInsetsCompat.Type.statusBars());
         onInsets(insets.left, insets.top, insets.right, bottomInset = insets.bottom);
         return WindowInsetsCompat.CONSUMED;
     }
@@ -1758,4 +1984,13 @@ public abstract class BaseFragment {
     protected void dumpCanvas() {
         AndroidUtilities.dumpCanvas(fragmentView);
     }
+    public void setupBulletinGlass(org.telegram.ui.Components.Bulletin bulletin) { }
+
+    public void onThemeColorsChanged() { }
+
+    public int getThemedColor(int key, Theme.ResourcesProvider provider) { return provider != null ? provider.getColor(key) : getThemedColor(key); }
+    protected boolean useSimpleActionBar() { return false; }
+    public boolean clipsScrimUnderOccluders() { return false; }
+    public void onParentTabAppear() { }
+
 }

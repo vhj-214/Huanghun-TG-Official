@@ -3,7 +3,7 @@ package org.telegram.ui.Components;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.getString;
 
-import org.telegram.messenger.FileLog;
+import android.graphics.Canvas;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -19,13 +19,15 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.CheckBoxCell;
 import org.telegram.ui.Components.Premium.boosts.cells.selector.SelectorBtnCell;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
 import java.util.ArrayList;
+
+import xyz.nextalone.nagram.NaConfig;
 
 public class AdminLogFilterAlert2 extends BottomSheetWithRecyclerListView {
 
@@ -44,7 +46,7 @@ public class AdminLogFilterAlert2 extends BottomSheetWithRecyclerListView {
         super(fragment.getContext(), fragment, false, false, false, true, ActionBarType.SLIDING, fragment.getResourceProvider());
         topPadding = 0.35f;
         fixNavigationBar();
-        setBackgroundColor(themedBackgroundColor = Theme.getColor(Theme.key_dialogBackgroundGray, resourcesProvider));
+        setBackgroundColor(Theme.getColor(Theme.key_dialogBackgroundGray, resourcesProvider));
         setSlidingActionBar();
         setShowHandle(true);
 
@@ -105,7 +107,7 @@ public class AdminLogFilterAlert2 extends BottomSheetWithRecyclerListView {
         buttonContainer.setClickable(true);
         buttonContainer.setOrientation(LinearLayout.VERTICAL);
         buttonContainer.setPadding(dp(10), dp(10), dp(10), dp(10));
-        ThemeBind.backgroundColor(buttonContainer, Theme.key_dialogBackgroundGray, resourcesProvider);
+        buttonContainer.setBackgroundColor(Theme.getColor(Theme.key_dialogBackgroundGray, resourcesProvider));
         actionButton = new ButtonWithCounterView(getContext(), resourcesProvider);
         actionButton.setRound();
         actionButton.setText(getString(R.string.EventLogFilterApply), false);
@@ -135,6 +137,7 @@ public class AdminLogFilterAlert2 extends BottomSheetWithRecyclerListView {
             delegate.didSelectRights(currentFilter, selectedAdmins);
             dismiss();
         });
+        ScaleStateListAnimator.apply(actionButton, .02f, 1.2f);
         buttonContainer.addView(actionButton, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL));
         containerView.addView(buttonContainer, LayoutHelper.createFrameMarginPx(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL, backgroundPaddingLeft, 0, backgroundPaddingLeft, 0));
 
@@ -412,19 +415,16 @@ public class AdminLogFilterAlert2 extends BottomSheetWithRecyclerListView {
         return !recyclerListView.canScrollVertically(-1);
     }
 
-    private int themedBackgroundColor;
-
     @Override
-    public void onThemeColorsChanged() {
-        try {
-            super.onThemeColorsChanged();
-            final int color = Theme.getColor(Theme.key_dialogBackgroundGray, resourcesProvider);
-            if (color != themedBackgroundColor) {
-                themedBackgroundColor = color;
-                setBackgroundColor(color);
-            }
-        } catch (Exception e) {
-            FileLog.e(e);
+    protected void onPreDraw(Canvas canvas, int top, float progressToFullView) {
+        super.onPreDraw(canvas, top, progressToFullView);
+        if (!NaConfig.INSTANCE.getCenterActionBarTitle().Bool() || NaConfig.INSTANCE.getCenterActionBarTitleType().Int() == 3) {
+            return;
         }
+        final SimpleTextView titleTextView = actionBar.getTitleTextView();
+        if (titleTextView == null) {
+            return;
+        }
+        titleTextView.setTranslationX((actionBar.getMeasuredWidth() - titleTextView.getMeasuredWidth()) / 2f - titleTextView.getLeft());
     }
 }

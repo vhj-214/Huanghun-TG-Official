@@ -25,7 +25,8 @@ import java.io.FileDescriptor;
 import java.io.RandomAccessFile;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.Arrays;
+
+import tw.nekomimi.nekogram.NekoConfig;
 
 public class FileUploadOperation {
 
@@ -39,17 +40,39 @@ public class FileUploadOperation {
     private boolean nextPartFirst;
     private int operationGuid;
     private static final int minUploadChunkSize = 128;
-    // Big files use the largest part the server accepts: each part costs roughly fixed time on the server.
-    private static final int minUploadChunkSizeBig = 512;
+    private static final int minUploadChunkSizeBoost = 512;
     private static final int minUploadChunkSlowNetworkSize = 32;
     private static final int initialRequestsCount = 8;
     private static final int initialRequestsSlowNetworkCount = 1;
-    private static final int maxUploadingKBytes = 1024 * 8;
+    private static final int maxUploadingKBytes = 1024 * 2;
+    private static final int maxUploadingBoostKBytes = 1024 * 4;
     private static final int maxUploadingSlowNetworkKBytes = 32;
 
+    /*
+     * Adaptive upload window. The boost preset starts with a 4 MB window and
+     * widens it only while the measured upload speed keeps improving, up to a
+     * hard memory bound. Any failure or slowdown shrinks the window again, so
+     * a saturated or unstable connection never ends up flooding the server.
+     */
+    private static final int TRANSFER_TUNE_WINDOW_MS = 1500;
+    private static final int TRANSFER_TUNE_STEP = 2;
+    private static final int TRANSFER_TUNE_MAX_REQUESTS = 12;
+    private static final int TRANSFER_TUNE_MAX_WINDOW_KB = 6 * 1024;
+    private static final int TRANSFER_TUNE_LOW_MEMORY_WINDOW_KB = 4 * 1024;
+
     private int maxRequestsCount;
-    private int uploadConnectionsCount = 4;
-    private final int[] uploadRequestsPerConnection = new int[ConnectionsManager.UploadConnectionsCountPremium];
+    private int uploadTuneBaseRequests;
+    private int uploadTuneLevel;
+    private int uploadTuneMaxLevel;
+    private long uploadTuneWindowStart;
+    private long uploadTuneWindowBytes;
+    private long uploadTuneCooldownUntil;
+    private int uploadTuneWindows;
+    private int uploadTuneWindowsAtLevel;
+    private int uploadTuneSettleWindows;
+    private boolean uploadTuneProbing;
+    private long uploadTuneSpeedBeforeProbe;
+    private long uploadTuneBestSpeed;
     private int uploadChunkSize = 64 * 1024;
     private boolean slowNetwork;
     private ArrayList<byte[]> freeRequestIvs;
@@ -126,23 +149,15 @@ public class FileUploadOperation {
             if (BuildVars.LOGS_ENABLED) {
                 FileLog.d("start upload on slow network = " + slowNetwork);
             }
-            for (int a = 0, count = (slowNetwork ? initialRequestsSlowNetworkCount : initialRequestsCount); a < count; a++) {
+            int initialRequestCount = slowNetwork ? initialRequestsSlowNetworkCount : initialRequestsCount;
+            // The first request initializes chunk sizing and the true in-flight
+            // limit. Do not queue the optimistic startup count before that limit
+            // (or the encrypted IV pool) is known.
+            startUploadRequest();
+            for (int a = 1; a < initialRequestCount && a < maxRequestsCount; a++) {
                 startUploadRequest();
             }
-            startUploadRequests();
         });
-    }
-
-    // Keeps the whole budget in flight. Parts used to be added one per answer, plus one per
-    // socket write, which is rarely reported, so uploads stayed at the initial request count.
-    private void startUploadRequests() {
-        while (state == 1 && currentUploadRequetsCount < maxRequestsCount) {
-            int count = currentUploadRequetsCount;
-            startUploadRequest();
-            if (currentUploadRequetsCount == count) {
-                break;
-            }
-        }
     }
 
     protected void onNetworkChanged(final boolean slow) {
@@ -171,13 +186,15 @@ public class FileUploadOperation {
                 iv = null;
                 ivChange = null;
                 currentUploadRequetsCount = 0;
-                Arrays.fill(uploadRequestsPerConnection, 0);
                 lastSavedPartNum = 0;
                 uploadFirstPartLater = false;
                 cachedResults.clear();
 
                 operationGuid++;
-                for (int a = 0, count = (slowNetwork ? initialRequestsSlowNetworkCount : initialRequestsCount); a < count; a++) {
+                resetUploadTransferTune();
+                int initialRequestCount = slowNetwork ? initialRequestsSlowNetworkCount : initialRequestsCount;
+                startUploadRequest();
+                for (int a = 1; a < initialRequestCount && a < maxRequestsCount; a++) {
                     startUploadRequest();
                 }
             }
@@ -201,6 +218,9 @@ public class FileUploadOperation {
     }
 
     private void cleanup() {
+        uploadTuneMaxLevel = 0;
+        uploadTuneLevel = 0;
+        uploadTuneWindowBytes = 0;
         if (preferences == null) {
             preferences = ApplicationLoader.applicationContext.getSharedPreferences("uploadinfo", Activity.MODE_PRIVATE);
         }
@@ -208,6 +228,7 @@ public class FileUploadOperation {
                 remove(fileKey + "_size").
                 remove(fileKey + "_uploaded").
                 remove(fileKey + "_id").
+                remove(fileKey + "_chunk").
                 remove(fileKey + "_iv").
                 remove(fileKey + "_key").
                 remove(fileKey + "_ivc").commit();
@@ -259,6 +280,7 @@ public class FileUploadOperation {
         editor.putInt(fileKey + "_time", uploadStartTime);
         editor.putLong(fileKey + "_size", totalFileSize);
         editor.putLong(fileKey + "_id", currentFileId);
+        editor.putInt(fileKey + "_chunk", uploadChunkSize);
         editor.remove(fileKey + "_uploaded");
         if (isEncrypted) {
             editor.putString(fileKey + "_iv", Utilities.bytesToHex(iv));
@@ -284,8 +306,126 @@ public class FileUploadOperation {
         forceSmallFile = true;
     }
 
+    private void initUploadTransferTune(boolean enabled) {
+        uploadTuneBaseRequests = maxRequestsCount;
+        uploadTuneLevel = 0;
+        uploadTuneMaxLevel = 0;
+        uploadTuneWindows = 0;
+        uploadTuneWindowsAtLevel = 0;
+        uploadTuneSettleWindows = 0;
+        uploadTuneProbing = false;
+        uploadTuneSpeedBeforeProbe = 0;
+        uploadTuneBestSpeed = 0;
+        uploadTuneWindowBytes = 0;
+        uploadTuneCooldownUntil = 0;
+        uploadTuneWindowStart = System.currentTimeMillis();
+        if (!enabled || !isBigFile || uploadChunkSize <= 0) {
+            return;
+        }
+        int windowKb = TRANSFER_TUNE_MAX_WINDOW_KB;
+        final long maxHeap = Runtime.getRuntime().maxMemory();
+        if (maxHeap > 0 && maxHeap < 192L * 1024 * 1024) {
+            // Keep the in-flight buffers small on low memory devices.
+            windowKb = TRANSFER_TUNE_LOW_MEMORY_WINDOW_KB;
+        }
+        final int maxRequests = Math.max(uploadTuneBaseRequests, Math.min(TRANSFER_TUNE_MAX_REQUESTS, windowKb / uploadChunkSize));
+        uploadTuneMaxLevel = Math.max(0, (maxRequests - uploadTuneBaseRequests) / TRANSFER_TUNE_STEP);
+    }
+
+    private void applyUploadTransferTune() {
+        if (uploadTuneMaxLevel <= 0) {
+            return;
+        }
+        final int previous = maxRequestsCount;
+        final int target = Math.max(1, uploadTuneBaseRequests + uploadTuneLevel * TRANSFER_TUNE_STEP);
+        if (target == previous) {
+            return;
+        }
+        maxRequestsCount = target;
+        if (target > previous) {
+            // Fill the newly available slots right away.
+            for (int a = previous; a < target; a++) {
+                startUploadRequest();
+            }
+        }
+        if (BuildVars.LOGS_ENABLED) {
+            FileLog.d("debug_uploading: transfer window = " + target);
+        }
+    }
+
+    /*
+     * Same probe / keep / back off strategy as the download side: only widen
+     * the window when a probe really made the upload faster, otherwise fall
+     * back so a flaky connection is never pushed harder than it can take.
+     */
+    private void tuneUploadThroughput(int bytes) {
+        if (uploadTuneMaxLevel <= 0 || state != 1 || bytes <= 0) {
+            return;
+        }
+        uploadTuneWindowBytes += bytes;
+        final long now = System.currentTimeMillis();
+        final long elapsed = now - uploadTuneWindowStart;
+        final long interval = uploadTuneWindows < 2 ? 700L : TRANSFER_TUNE_WINDOW_MS;
+        if (elapsed < interval) {
+            return;
+        }
+        final long speed = uploadTuneWindowBytes * 1000L / elapsed;
+        uploadTuneWindowBytes = 0;
+        uploadTuneWindowStart = now;
+        uploadTuneWindows++;
+        if (speed <= 0) {
+            return;
+        }
+        if (uploadTuneSettleWindows > 0) {
+            uploadTuneSettleWindows--;
+            return;
+        }
+        if (uploadTuneProbing) {
+            uploadTuneProbing = false;
+            uploadTuneWindowsAtLevel = 0;
+            if (speed > uploadTuneSpeedBeforeProbe + uploadTuneSpeedBeforeProbe / 32) {
+                uploadTuneBestSpeed = speed;
+            } else {
+                if (uploadTuneLevel > 0) {
+                    uploadTuneLevel--;
+                }
+                uploadTuneBestSpeed = speed;
+                uploadTuneCooldownUntil = now + 15000L;
+                applyUploadTransferTune();
+            }
+            return;
+        }
+        if (speed > uploadTuneBestSpeed) {
+            uploadTuneBestSpeed = speed;
+        }
+        uploadTuneWindowsAtLevel++;
+        if (uploadTuneLevel < uploadTuneMaxLevel
+                && uploadTuneWindowsAtLevel >= 3
+                && now >= uploadTuneCooldownUntil) {
+            uploadTuneProbing = true;
+            uploadTuneSettleWindows = 1;
+            uploadTuneSpeedBeforeProbe = uploadTuneBestSpeed;
+            uploadTuneWindowsAtLevel = 0;
+            uploadTuneLevel++;
+            applyUploadTransferTune();
+        }
+    }
+
+    private void resetUploadTransferTune() {
+        uploadTuneWindowBytes = 0;
+        uploadTuneWindows = 0;
+        uploadTuneWindowsAtLevel = 0;
+        uploadTuneSettleWindows = 0;
+        uploadTuneProbing = false;
+        uploadTuneBestSpeed = 0;
+        uploadTuneWindowStart = System.currentTimeMillis();
+    }
+
     private void startUploadRequest() {
         if (state != 1) {
+            return;
+        }
+        if (maxRequestsCount > 0 && currentUploadRequetsCount >= maxRequestsCount) {
             return;
         }
 
@@ -294,6 +434,7 @@ public class FileUploadOperation {
 
         final int currentRequestBytes;
         final byte[] currentRequestIv;
+        long requestBytesOffset = 0;
         try {
             started = true;
             if (stream == null) {
@@ -324,11 +465,11 @@ public class FileUploadOperation {
                     isBigFile = true;
                 }
 
-                long maxUploadParts = MessagesController.getInstance(currentAccount).config.uploadMaxFileParts.get();
+                long maxUploadParts = MessagesController.getInstance(currentAccount).uploadMaxFileParts;
                 if (AccountInstance.getInstance(currentAccount).getUserConfig().isPremium() && totalFileSize > FileLoader.DEFAULT_MAX_FILE_SIZE) {
-                    maxUploadParts = MessagesController.getInstance(currentAccount).config.uploadMaxFilePartsPremium.get();
+                    maxUploadParts = MessagesController.getInstance(currentAccount).uploadMaxFilePartsPremium;
                 }
-                uploadChunkSize = (int) Math.max(slowNetwork ? minUploadChunkSlowNetworkSize : isBigFile ? minUploadChunkSizeBig : minUploadChunkSize, (totalFileSize + 1024L * maxUploadParts - 1) / (1024L * maxUploadParts));
+                uploadChunkSize = (int) Math.max(slowNetwork ? minUploadChunkSlowNetworkSize : NekoConfig.uploadBoost.Bool() ? minUploadChunkSizeBoost : minUploadChunkSize, (totalFileSize + 1024L * maxUploadParts - 1) / (1024L * maxUploadParts));
                 if (1024 % uploadChunkSize != 0) {
                     int chunkSize = 64;
                     while (uploadChunkSize > chunkSize) {
@@ -336,9 +477,10 @@ public class FileUploadOperation {
                     }
                     uploadChunkSize = chunkSize;
                 }
-                maxRequestsCount = Math.max(1, (slowNetwork ? maxUploadingSlowNetworkKBytes : maxUploadingKBytes) / uploadChunkSize);
-                // TDLib uploads premium files over 8 sessions.
-                uploadConnectionsCount = AccountInstance.getInstance(currentAccount).getUserConfig().isPremium() ? ConnectionsManager.UploadConnectionsCountPremium : 4;
+                int windowKBytes = slowNetwork ? maxUploadingSlowNetworkKBytes
+                        : NekoConfig.uploadBoost.Bool() && !isEncrypted ? maxUploadingBoostKBytes : maxUploadingKBytes;
+                maxRequestsCount = Math.max(1, windowKBytes / uploadChunkSize);
+                initUploadTransferTune(!slowNetwork && !isEncrypted && NekoConfig.uploadBoost.Bool());
 
                 if (isEncrypted) {
                     freeRequestIvs = new ArrayList<>(maxRequestsCount);
@@ -353,8 +495,9 @@ public class FileUploadOperation {
 
                 fileKey = Utilities.MD5(uploadingFilePath + (isEncrypted ? "enc" : ""));
                 long fileSize = preferences.getLong(fileKey + "_size", 0);
+                int savedChunkSize = preferences.getInt(fileKey + "_chunk", 0);
                 uploadStartTime = (int)(System.currentTimeMillis() / 1000);
-                boolean rewrite = false;
+                boolean rewrite = savedChunkSize != uploadChunkSize;
                 if (!uploadFirstPartLater && !nextPartFirst && estimatedSize == 0 && fileSize == totalFileSize) {
                     currentFileId = preferences.getLong(fileKey + "_id", 0);
                     int date = preferences.getInt(fileKey + "_time", 0);
@@ -434,6 +577,13 @@ public class FileUploadOperation {
                     rewrite = true;
                 }
                 if (rewrite) {
+                    // Never resume from metadata written with a different part
+                    // size, or after validating a damaged encrypted checkpoint.
+                    stream.seek(0);
+                    readBytesCount = 0;
+                    uploadedBytesCount = 0;
+                    currentPartNum = 0;
+                    isLastPart = false;
                     if (isEncrypted) {
                         iv = new byte[32];
                         key = new byte[32];
@@ -494,6 +644,9 @@ public class FileUploadOperation {
             } else {
                 currentRequestBytes = stream.read(readBuffer);
             }
+            // Part numbers are not byte offsets. This also handles the short
+            // first chunk used by the first-part-later upload path.
+            requestBytesOffset = stream.getFilePointer();
             if (currentRequestBytes == -1) {
                 return;
             }
@@ -556,7 +709,7 @@ public class FileUploadOperation {
         currentPartNum++;
         currentUploadRequetsCount++;
         final int requestNumFinal = requestNum++;
-        final long currentRequestBytesOffset = currentRequestPartNum + currentRequestBytes;
+        final long currentRequestBytesOffset = requestBytesOffset;
         final int requestSize = finalRequest.getObjectSize() + 4;
         final int currentOperationGuid = operationGuid;
 
@@ -564,26 +717,14 @@ public class FileUploadOperation {
         if (slowNetwork) {
             connectionType = ConnectionsManager.ConnectionTypeUpload;
         } else {
-            // Like TDLib's SessionMultiProxy: the connection with the fewest parts in flight, so a slow
-            // connection gets fewer parts instead of every Nth one holding up the whole upload.
-            int connectionNum = requestNumFinal % uploadConnectionsCount;
-            for (int a = 1; a < uploadConnectionsCount; a++) {
-                int num = (requestNumFinal + a) % uploadConnectionsCount;
-                if (uploadRequestsPerConnection[num] < uploadRequestsPerConnection[connectionNum]) {
-                    connectionNum = num;
-                }
-            }
-            connectionType = ConnectionsManager.ConnectionTypeUpload | (connectionNum << 16);
+            connectionType = ConnectionsManager.ConnectionTypeUpload | ((requestNumFinal % 4) << 16);
         }
-        final int requestConnectionNum = connectionType >> 16;
-        uploadRequestsPerConnection[requestConnectionNum]++;
         long time = System.currentTimeMillis();
         int[] requestToken = new int[1];
         requestToken[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(finalRequest, (response, error) -> {
             if (currentOperationGuid != operationGuid) {
                 return;
             }
-            uploadRequestsPerConnection[requestConnectionNum]--;
             if (BuildVars.LOGS_ENABLED) {
                 FileLog.d("debug_uploading: " + " response reqId " + requestToken[0] + " time" + uploadingFilePath);
             }
@@ -619,6 +760,7 @@ public class FileUploadOperation {
                 }
                 delegate.didChangedUploadProgress(FileUploadOperation.this, uploadedBytesCount, size);
                 currentUploadRequetsCount--;
+                tuneUploadThroughput(currentRequestBytes);
                 if (isLastPart && currentUploadRequetsCount == 0 && state == 1) {
                     state = 3;
                     if (key == null) {
@@ -696,7 +838,7 @@ public class FileUploadOperation {
                         }
                         saveInfoTimes++;
                     }
-                    startUploadRequests();
+                    startUploadRequest();
                 }
             } else {
                 state = 4;
@@ -704,7 +846,9 @@ public class FileUploadOperation {
                 cleanup();
             }
         }, null, () -> Utilities.stageQueue.postRunnable(() -> {
-            startUploadRequests();
+            if (currentUploadRequetsCount < maxRequestsCount) {
+                startUploadRequest();
+            }
         }), forceSmallFile ? ConnectionsManager.RequestFlagCanCompress : 0, ConnectionsManager.DEFAULT_DATACENTER_ID, connectionType, true);
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("debug_uploading: " + " send reqId " + requestToken[0] + " " + uploadingFilePath + " file_part=" + currentRequestPartNum + " isBig=" + isBigFile + " file_id=" + currentFileId);

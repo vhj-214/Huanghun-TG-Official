@@ -6,7 +6,6 @@ import android.os.Trace;
 import androidx.annotation.Nullable;
 
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.Map;
 
 /**
  * Thin wrapper around a native Lottie animation pointer.
@@ -50,16 +49,36 @@ public final class RLottieNative {
      *
      * @param path             absolute path to the .json / .tgs file
      * @param json             override JSON string, or {@code null} to read from file
+     * @param w                render width in pixels
+     * @param h                render height in pixels
+     * @param precache         whether to enable frame pre-caching
      * @param colorReplacement optional color replacement table, may be {@code null}
+     * @param limitFps         cap rendering to 30 fps
      * @param fitzModifier     Fitzpatrick skin-tone modifier (0 = none)
      * @return a new instance, or {@code null} if the native layer failed
      */
     public static RLottieNative createFromFile(
-            String path, String json, @Nullable int[] metaOut,
-            @Nullable int[] colorReplacement, int fitzModifier,
-            @Nullable Map<String, Integer> layerColors) {
+            String path,
+            String json,
+            int w, int h,
+            boolean precache,
+            int[] colorReplacement,
+            boolean limitFps,
+            int fitzModifier) {
+        return createFromFile(path, json, w, h, null, precache, colorReplacement, limitFps, fitzModifier);
+    }
+
+    public static RLottieNative createFromFile(
+            String path,
+            String json,
+            int w, int h,
+            @Nullable int[] metaOut,
+            boolean precache,
+            int[] colorReplacement,
+            boolean limitFps,
+            int fitzModifier) {
         int[] meta = new int[3];
-        long ptr = create(path, json, meta, colorReplacement, fitzModifier, layerColors);
+        long ptr = create(path, json, w, h, meta, precache, colorReplacement, limitFps, fitzModifier);
         if (ptr == 0) {
             return null;
         }
@@ -68,30 +87,33 @@ public final class RLottieNative {
         }
         return new RLottieNative(ptr, meta);
     }
-
-    public static RLottieNative createFromFile(String path) {
-        return createFromFile(path, null, null, null, 0, null);
-    }
-
 
     /**
      * Creates an instance from a raw JSON string using an animation
      * {@code name} for debugging.
      *
      * @param json             Lottie JSON string (must not be null or empty)
+     * @param name             debug name shown in logs
      * @param colorReplacement optional color replacement table, may be {@code null}
      * @return a new instance, or {@code null} if the native layer failed
      */
     public static RLottieNative createFromRawJson(
-            String json, @Nullable int[] metaOut, int[] colorReplacement,
-            @Nullable Map<String, Integer> layerColors) {
+            String json,
+            String name,
+            int[] colorReplacement) {
+        return createFromRawJson(json, name, null, colorReplacement);
+    }
+
+    public static RLottieNative createFromRawJson(
+            String json,
+            String name,
+            @Nullable int[] metaOut,
+            int[] colorReplacement) {
         if (json == null || json.isEmpty()) {
             return null;
         }
         int[] meta = new int[3];
-        String[] layerNames = layerColors == null ? null : layerColors.keySet().toArray(new String[0]);
-        int[] layerValues = layerColors == null ? null : layerNamesToColors(layerNames, layerColors);
-        long ptr = createWithJson(json, meta, colorReplacement, layerNames, layerValues);
+        long ptr = createWithJson(json, name, meta, colorReplacement);
         if (ptr == 0) {
             return null;
         }
@@ -99,14 +121,6 @@ public final class RLottieNative {
             System.arraycopy(meta, 0, metaOut, 0, 3);
         }
         return new RLottieNative(ptr, meta);
-    }
-
-    public static RLottieNative createFromRawJson(String json) {
-        return createFromRawJson(json, null, null, null);
-    }
-
-    public static RLottieNative createFromRawJson(String json, @Nullable int[] metaOut) {
-        return createFromRawJson(json, metaOut, null, null);
     }
 
     // -------------------------------------------------------------------------
@@ -117,9 +131,7 @@ public final class RLottieNative {
      * Renders {@code frame} into {@code bitmap}.
      *
      * @param frame  zero-based frame index
-     * @param bitmap target bitmap; must be {@link Bitmap.Config#ARGB_8888} or
-     *               {@link Bitmap.Config#ALPHA_8}. Alpha8 selects tlottie's
-     *               direct alpha-only renderer.
+     * @param bitmap target bitmap; must be {@link Bitmap.Config#ARGB_8888}
      * @param clear  whether to clear the bitmap before rendering
      * @return the frame index that was rendered, -1 on error, or -5 when the
      *         decoder is busy (caller should retry after a short delay)
@@ -128,6 +140,29 @@ public final class RLottieNative {
     public int getFrame(int frame, Bitmap bitmap, boolean clear) {
         checkNotRecycled();
         return getFrame(mNativePtr, frame, bitmap, clear);
+    }
+
+    /**
+     * Updates the fill color of a named layer.
+     *
+     * @param layer layer name as defined in the Lottie JSON
+     * @param color ARGB color value
+     * @throws IllegalStateException if already recycled
+     */
+    public void setLayerColor(String layer, int color) {
+        checkNotRecycled();
+        setLayerColor(mNativePtr, layer, color);
+    }
+
+    /**
+     * Replaces the animation palette using a flat color-replacement array.
+     *
+     * @param colors interleaved [from, to, from, to, …] ARGB values
+     * @throws IllegalStateException if already recycled
+     */
+    public void replaceColors(int[] colors) {
+        checkNotRecycled();
+        replaceColors(mNativePtr, colors);
     }
 
     // -------------------------------------------------------------------------
@@ -200,12 +235,20 @@ public final class RLottieNative {
         }
     }
 
-    private static long create(String src, String json, int[] params, int[] colorReplacement, int fitzModifier, @Nullable Map<String, Integer> layerColors) {
+
+
+    // -------------------------------------------------------------------------
+    // Static native wrappers — for legacy code that still operates on raw pointers
+    // -------------------------------------------------------------------------
+
+    /**
+     * Creates a native animation from a file and returns the raw pointer.
+     * Prefer {@link #createFromFile} for new code.
+     */
+    public static long create(String src, String json, int w, int h, int[] params, boolean precache, int[] colorReplacement, boolean limitFps, int fitzModifier) {
         Trace.beginSection("RLottieNative#create");
         try {
-            String[] layerNames = layerColors == null ? null : layerColors.keySet().toArray(new String[0]);
-            int[] layerValues = layerColors == null ? null : layerNamesToColors(layerNames, layerColors);
-            return nCreate(src, json, params, colorReplacement, fitzModifier, layerNames, layerValues);
+            return nCreate(src, json, w, h, params, precache, colorReplacement, limitFps, fitzModifier);
         } finally {
             Trace.endSection();
         }
@@ -215,10 +258,10 @@ public final class RLottieNative {
      * Creates a native animation from a JSON string and returns the raw pointer.
      * Prefer {@link #createFromRawJson} for new code.
      */
-    private static long createWithJson(String json, int[] params, int[] colorReplacement, String[] layerNames, int[] layerColors) {
+    private static long createWithJson(String json, String name, int[] params, int[] colorReplacement) {
         Trace.beginSection("RLottieNative#createWithJson");
         try {
-            return nCreateWithJson(json, params, colorReplacement, layerNames, layerColors);
+            return nCreateWithJson(json, name, params, colorReplacement);
         } finally {
             Trace.endSection();
         }
@@ -228,7 +271,7 @@ public final class RLottieNative {
      * Renders a frame directly using a raw pointer.
      * Prefer the instance method {@link #getFrame(int, Bitmap, boolean)} for new code.
      */
-    private static int getFrame(long ptr, int frame, Bitmap bitmap, boolean clear) {
+    public static int getFrame(long ptr, int frame, Bitmap bitmap, boolean clear) {
         Trace.beginSection("RLottieNative#getFrame");
         try {
             return nGetFrame(ptr, frame, bitmap, clear);
@@ -237,19 +280,27 @@ public final class RLottieNative {
         }
     }
 
-    private static int[] layerNamesToColors(String[] layerNames, Map<String, Integer> layerColors) {
-        int[] result = new int[layerNames.length];
-        for (int i = 0; i < layerNames.length; i++) {
-            result[i] = layerColors.get(layerNames[i]);
-        }
-        return result;
+    /**
+     * Updates a layer color directly using a raw pointer.
+     * Prefer the instance method {@link #setLayerColor(String, int)} for new code.
+     */
+    private static void setLayerColor(long ptr, String layer, int color) {
+        nSetLayerColor(ptr, layer, color);
+    }
+
+    /**
+     * Replaces colors directly using a raw pointer.
+     * Prefer the instance method {@link #replaceColors(int[])} for new code.
+     */
+    private static void replaceColors(long ptr, int[] colorReplacement) {
+        nReplaceColors(ptr, colorReplacement);
     }
 
     /**
      * Destroys a native animation directly using a raw pointer.
      * Prefer {@link #recycle()} for new code.
      */
-    private static void destroy(long ptr) {
+    public static void destroy(long ptr) {
         Trace.beginSection("RLottieNative#destroy");
         try {
             nDestroy(ptr);
@@ -267,7 +318,7 @@ public final class RLottieNative {
      * Safe to call on any thread; does not produce an instance.
      */
     public static long getFramesCount(String src, String json) {
-        final RLottieNative rLottieNative = createFromFile(src, json, null, null, 0, null);
+        final RLottieNative rLottieNative = createFromFile(src, json, 0, 0, false, null, false, 0);
         if (rLottieNative != null) {
             final int framesCount = rLottieNative.getFrameCount();
             rLottieNative.recycle();
@@ -280,7 +331,7 @@ public final class RLottieNative {
      * Returns the animation duration in seconds without keeping the file open.
      */
     public static double getDuration(String src, String json) {
-        final RLottieNative rLottieNative = createFromFile(src, json, null, null, 0, null);
+        final RLottieNative rLottieNative = createFromFile(src, json, 0, 0, false, null, false, 0);
         if (rLottieNative != null) {
             final int framesCount = rLottieNative.getFrameCount();
             final int fps = rLottieNative.getFps();
@@ -296,11 +347,15 @@ public final class RLottieNative {
     // Native
     // -------------------------------------------------------------------------
 
-    private static native long nCreate(String src, String json, int[] params, int[] colorReplacement, int fitzModifier, String[] layerNames, int[] layerColors);
+    private static native long nCreate(String src, String json, int w, int h, int[] params, boolean precache, int[] colorReplacement, boolean limitFps, int fitzModifier);
 
-    private static native long nCreateWithJson(String json, int[] params, int[] colorReplacement, String[] layerNames, int[] layerColors);
+    private static native long nCreateWithJson(String json, String name, int[] params, int[] colorReplacement);
 
     private static native int nGetFrame(long ptr, int frame, Bitmap bitmap, boolean clear);
+
+    private static native void nSetLayerColor(long ptr, String layer, int color);
+
+    private static native void nReplaceColors(long ptr, int[] colorReplacement);
 
     private static native void nDestroy(long ptr);
 }

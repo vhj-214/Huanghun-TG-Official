@@ -144,7 +144,7 @@ public class VoIPGroupNotification {
             }
             return;
         }
-        if (MessagesController.getInstance(account).config.callRequestsDisabled.get()) return;
+        // call_requests_disabled AppGlobalConfig key is not ported to the Huanghun config
         if (ignoreCalls != null && ignoreCalls.contains(msg_id))
             return;
 

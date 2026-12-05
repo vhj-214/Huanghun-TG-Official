@@ -180,7 +180,7 @@ public class GroupCallMiniTextureView extends FrameLayout implements GroupCallSt
 
         String videoOnPauseString = LocaleController.getString(R.string.VoipVideoOnPause);
         StaticLayout staticLayout = new StaticLayout(LocaleController.getString(R.string.VoipVideoScreenSharingTwoLines), textPaint, dp(400), Layout.Alignment.ALIGN_CENTER, 1.0f, 0, false);
-        String text = LocaleController.formatPluralString("Participants", MessagesController.getInstance(currentAccount).config.groupCallVideoMaxParticipants.get());
+        String text = LocaleController.formatPluralString("Participants", 30);
         StaticLayout noVideoLayout = new StaticLayout(LocaleController.formatString("VoipVideoNotAvailable", R.string.VoipVideoNotAvailable, text), textPaint, dp(400), Layout.Alignment.ALIGN_CENTER, 1.0f, 0, false);
         String sharingScreenString = LocaleController.getString(R.string.VoipVideoScreenSharing);
 

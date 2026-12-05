@@ -56,6 +56,8 @@ public:
     int32_t getCurrentPingTime();
     uint32_t getCurrentDatacenterId();
     int64_t getCurrentAuthKeyId();
+    std::vector<uint8_t> getCurrentAuthKey();
+    void importAuthKey(uint32_t datacenterId, std::string address, uint32_t port, std::vector<uint8_t> authKey);
     bool isTestBackend();
     int32_t getTimeDifference();
     int32_t sendRequest(TLObject *object, onCompleteFunc onComplete, onQuickAckFunc onQuickAck, onRequestClearFunc onClear, uint32_t flags, uint32_t datacenterId, ConnectionType connectionType, bool immediate);

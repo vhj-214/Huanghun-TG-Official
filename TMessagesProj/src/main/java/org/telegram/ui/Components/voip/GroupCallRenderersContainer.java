@@ -286,10 +286,7 @@ public class GroupCallRenderersContainer extends FrameLayout {
         pipView.setPadding(padding, padding, padding, padding);
         pipView.setBackground(Theme.createSelectorDrawable(ColorUtils.setAlphaComponent(Color.WHITE, 55)));
         pipView.setOnClickListener(v -> {
-            if (isRtmpStream()) {
-                RtmpStreamPipContent.openFloating(groupCallActivity.getParentActivity());
-                return;
-            }
+            // RTMP screen pip is not ported to the Huanghun base; use the regular call pip.
             // our own bubble: an overlay window with the permission, an in-app one without it
             GroupCallPip.clearForce();
             groupCallActivity.dismiss();

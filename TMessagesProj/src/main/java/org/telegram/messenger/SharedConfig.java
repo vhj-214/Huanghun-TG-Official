@@ -8,11 +8,14 @@
 
 package org.telegram.messenger;
 
+import static org.telegram.messenger.LocaleController.getString;
+
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.content.pm.PackageInfo;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
@@ -23,43 +26,52 @@ import android.text.TextUtils;
 import android.util.Base64;
 import android.webkit.WebView;
 
+import androidx.annotation.Nullable;
 import androidx.annotation.IntDef;
-import androidx.annotation.NonNull;
 import androidx.annotation.RequiresApi;
 import androidx.core.content.pm.ShortcutManagerCompat;
 
 import org.json.JSONObject;
-import org.telegram.utils.proxy.ProxySettings;
 import org.telegram.tgnet.ConnectionsManager;
-import org.telegram.tgnet.InputSerializedData;
-import org.telegram.tgnet.OutputSerializedData;
 import org.telegram.tgnet.SerializedData;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.Components.AudioPlayerAlert;
 import org.telegram.ui.Components.SwipeGestureSettingsView;
+import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.LaunchActivity;
 
 import java.io.File;
 import java.io.RandomAccessFile;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.util.Arrays;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
+import java.io.UnsupportedEncodingException;
+import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedList;
+import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.stream.Collectors;
+
+import tw.nekomimi.nekogram.NekoConfig;
+import xyz.nextalone.nagram.NaConfig;
+
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 
 public class SharedConfig {
     /**
      * V2: Ping and check time serialized
      */
     private final static int PROXY_SCHEMA_V2 = 2;
-    private final static int PROXY_SCHEMA_V3 = 3;
-    private final static int PROXY_CURRENT_SCHEMA_VERSION = PROXY_SCHEMA_V3;
+    private final static int PROXY_CURRENT_SCHEMA_VERSION = PROXY_SCHEMA_V2;
 
     public final static int PASSCODE_TYPE_PIN = 0,
             PASSCODE_TYPE_PASSWORD = 1;
@@ -220,6 +232,7 @@ public class SharedConfig {
     public static byte[] pushAuthKey;
     public static byte[] pushAuthKeyId;
     public static boolean forceForumTabs;
+    public static boolean fastWallpaperDisabled;
     public static boolean frameMetricsEnabled;
 
     public static String directShareHash;
@@ -259,14 +272,15 @@ public class SharedConfig {
     public static boolean storiesIntroShown;
     public static boolean disableVoiceAudioEffects;
     public static boolean forceDisableTabletMode;
-    public static boolean updateStickersOrderOnSend = true;
+    public static boolean updateStickersOrderOnSend;
+    public static boolean bigCameraForRound;
+    public static Boolean useCamera2Force;
     public static boolean useNewBlur;
     public static boolean useSurfaceInStories;
     public static boolean photoViewerBlur = true;
     public static boolean payByInvoice;
     public static int stealthModeSendMessageConfirm = 2;
     private static int lastLocalId = -210000;
-    public static boolean walletUseFingerprintLock = true;
 
     public static String storageCacheDir;
 
@@ -291,6 +305,7 @@ public class SharedConfig {
     public static boolean onlyLocalInstantView = false;
     public static boolean directShare = true;
     public static boolean inappCamera = true;
+    public static boolean roundCamera16to9 = true;
     public static boolean noSoundHintShowed = false;
     public static boolean streamMedia = true;
     public static boolean streamAllVideo = false;
@@ -298,11 +313,8 @@ public class SharedConfig {
     public static boolean saveStreamMedia = true;
     public static boolean pauseMusicOnRecord = false;
     public static boolean pauseMusicOnMedia = false;
-    public static boolean compactMode = false;
     public static boolean noiseSupression;
     public static boolean debugWebView;
-    /** Experimental: a widget frame unchanged for a third of a second is drawn from a compositing layer. */
-    public static boolean widgetStaticLayers = true;
     public static boolean sortContactsByName;
     public static boolean sortFilesByName;
     public static boolean shuffleMusic;
@@ -324,6 +336,7 @@ public class SharedConfig {
     public static int emojiInteractionsHintCount;
     public static int dayNightThemeSwitchHintCount;
     public static int callEncryptionHintDisplayedCount;
+    public static boolean shadowsInSections;
     public static boolean debugViewMetrics;
     public static boolean photoHighQualityDefault;
     public static boolean photoLiveDefault;
@@ -374,61 +387,79 @@ public class SharedConfig {
     }
 
     public static class ProxyInfo {
-        public @NonNull ProxySettings settings;
+
+        public String address;
+        public int port;
+        public String username;
+        public String password;
+        public String secret;
+
+        public long proxyCheckPingId;
         public long ping;
         public boolean checking;
         public boolean available;
         public long availableCheckTime;
 
-        public ProxyInfo(@NonNull ProxySettings proxySettings) {
-            settings = proxySettings;
+        public ProxyInfo(String address, int port, String username, String password, String secret) {
+            this.address = address;
+            this.port = port;
+            this.username = username;
+            this.password = password;
+            this.secret = secret;
+            if (this.address == null) {
+                this.address = "";
+            }
+            if (this.password == null) {
+                this.password = "";
+            }
+            if (this.username == null) {
+                this.username = "";
+            }
+            if (this.secret == null) {
+                this.secret = "";
+            }
         }
 
-        private static ProxyInfo fromSerializedData(int version, InputSerializedData data) {
-            ProxySettings.Builder builder = ProxySettings.builder()
-                    .setAddress(data.readString(false))
-                    .setPort(data.readInt32(false))
-                    .setUser(data.readString(false))
-                    .setPassword(data.readString(false));
-
-            final String secret = data.readString(false);
-            builder.setSecret(secret);
-
-            final long ping, availableCheckTime;
-            if (version >= PROXY_SCHEMA_V2) {
-                ping = data.readInt64(false);
-                availableCheckTime = data.readInt64(false);
-            } else {
-                ping = availableCheckTime = 0;
-            }
-
-            if (version >= PROXY_SCHEMA_V3) {
-                builder.setType(ProxySettings.intToType(data.readInt32(false)));
-            } else {
-                builder.setType(TextUtils.isEmpty(secret) ? ProxySettings.Type.SOCKS5 : ProxySettings.Type.MTPROTO);
-            }
-
-            final ProxyInfo info = new ProxyInfo(builder.build());
-            info.availableCheckTime = availableCheckTime;
-            info.ping = ping;
-            info.available = ping > 0;
-
-            return info;
+        public String getLink() {
+            StringBuilder url = new StringBuilder(!TextUtils.isEmpty(secret) ? "https://t.me/proxy?" : "https://t.me/socks?");
+            try {
+                url.append("server=").append(URLEncoder.encode(address, "UTF-8")).append("&").append("port=").append(port);
+                if (!TextUtils.isEmpty(username)) {
+                    url.append("&user=").append(URLEncoder.encode(username, "UTF-8"));
+                }
+                if (!TextUtils.isEmpty(password)) {
+                    url.append("&pass=").append(URLEncoder.encode(password, "UTF-8"));
+                }
+                if (!TextUtils.isEmpty(secret)) {
+                    url.append("&secret=").append(URLEncoder.encode(secret, "UTF-8"));
+                }
+            } catch (UnsupportedEncodingException ignored) {}
+            return url.toString();
         }
 
-        private void toSerializedData(OutputSerializedData data) {
-            data.writeString(settings.getAddress());
-            data.writeInt32(settings.getPort());
-            data.writeString(settings.getUser());
-            data.writeString(settings.getPassword());
-            data.writeString(settings.getSecret());
-            data.writeInt64(ping);
-            data.writeInt64(availableCheckTime);
-            data.writeInt32(ProxySettings.typeToInt(settings.getType()));
+        public static ProxyInfo fromUrl(String url) {
+            Uri lnk = Uri.parse(url);
+            if (lnk == null) throw new IllegalArgumentException(url);
+            return new ProxyInfo(
+                    lnk.getQueryParameter("server"),
+                    Utilities.parseInt(lnk.getQueryParameter("port")),
+                    lnk.getQueryParameter("user"),
+                    lnk.getQueryParameter("pass"),
+                    lnk.getQueryParameter("secret")
+            );
         }
     }
 
     public static ArrayList<ProxyInfo> proxyList = new ArrayList<>();
+    public static LinkedList<ProxyInfo> getProxyList() {
+        while (true) {
+            try {
+                return new LinkedList<>(proxyList);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     private static boolean proxyListLoaded;
     public static ProxyInfo currentProxy;
 
@@ -448,7 +479,6 @@ public class SharedConfig {
                 editor.putInt("autoLockIn", autoLockIn);
                 editor.putInt("lastPauseTime", lastPauseTime);
                 editor.putBoolean("useFingerprint", useFingerprintLock);
-                editor.putBoolean("walletUseFingerprintLock", walletUseFingerprintLock);
                 editor.putBoolean("allowScreenCapture", allowScreenCapture);
                 editor.putString("pushString2", pushString);
                 editor.putInt("pushType", pushType);
@@ -508,6 +538,47 @@ public class SharedConfig {
         return value;
     }
 
+    private static boolean getSafeBoolean(SharedPreferences preferences, String key, boolean fallback) {
+        try {
+            return preferences.getBoolean(key, fallback);
+        } catch (ClassCastException error) {
+            discardMalformedPreference(preferences, key, "Boolean");
+            return fallback;
+        }
+    }
+
+    private static int getSafeInt(SharedPreferences preferences, String key, int fallback) {
+        try {
+            return preferences.getInt(key, fallback);
+        } catch (ClassCastException error) {
+            discardMalformedPreference(preferences, key, "Integer");
+            return fallback;
+        }
+    }
+
+    private static long getSafeLong(SharedPreferences preferences, String key, long fallback) {
+        try {
+            return preferences.getLong(key, fallback);
+        } catch (ClassCastException error) {
+            discardMalformedPreference(preferences, key, "Long");
+            return fallback;
+        }
+    }
+
+    private static String getSafeString(SharedPreferences preferences, String key, String fallback) {
+        try {
+            return preferences.getString(key, fallback);
+        } catch (ClassCastException error) {
+            discardMalformedPreference(preferences, key, "String");
+            return fallback;
+        }
+    }
+
+    private static void discardMalformedPreference(SharedPreferences preferences, String key, String expected) {
+        FileLog.e("Ignoring malformed preference " + key + " (expected " + expected + ")");
+        preferences.edit().remove(key).apply();
+    }
+
     public static void loadConfig() {
         synchronized (sync) {
             if (configLoaded || ApplicationLoader.applicationContext == null) {
@@ -517,47 +588,58 @@ public class SharedConfig {
             BackgroundActivityPrefs.prefs = ApplicationLoader.applicationContext.getSharedPreferences("background_activity", Context.MODE_PRIVATE);
 
             SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("userconfing", Context.MODE_PRIVATE);
-            saveIncomingPhotos = preferences.getBoolean("saveIncomingPhotos", false);
-            passcodeHash = preferences.getString("passcodeHash1", "");
-            appLocked = preferences.getBoolean("appLocked", false);
-            passcodeType = preferences.getInt("passcodeType", 0);
-            passcodeRetryInMs = preferences.getLong("passcodeRetryInMs", 0);
-            lastUptimeMillis = preferences.getLong("lastUptimeMillis", 0);
-            badPasscodeTries = preferences.getInt("badPasscodeTries", 0);
-            autoLockIn = preferences.getInt("autoLockIn", 60 * 60);
-            lastPauseTime = preferences.getInt("lastPauseTime", 0);
-            useFingerprintLock = preferences.getBoolean("useFingerprint", true);
-            walletUseFingerprintLock = preferences.getBoolean("walletUseFingerprintLock", true);
-            allowScreenCapture = preferences.getBoolean("allowScreenCapture", false);
-            lastLocalId = preferences.getInt("lastLocalId", -210000);
-            pushString = preferences.getString("pushString2", "");
-            pushType = preferences.getInt("pushType", PushListenerController.PUSH_TYPE_FIREBASE);
-            pushStatSent = preferences.getBoolean("pushStatSent", false);
-            passportConfigJson = preferences.getString("passportConfigJson", "");
-            passportConfigHash = preferences.getInt("passportConfigHash", 0);
-            storageCacheDir = preferences.getString("storageCacheDir", null);
-            proxyRotationEnabled = preferences.getBoolean("proxyRotationEnabled", false);
-            proxyRotationTimeout = preferences.getInt("proxyRotationTimeout", ProxyRotationController.DEFAULT_TIMEOUT_INDEX);
-            String authKeyString = preferences.getString("pushAuthKey", null);
+            saveIncomingPhotos = getSafeBoolean(preferences, "saveIncomingPhotos", false);
+            passcodeHash = getSafeString(preferences, "passcodeHash1", "");
+            appLocked = getSafeBoolean(preferences, "appLocked", false);
+            passcodeType = getSafeInt(preferences, "passcodeType", 0);
+            passcodeRetryInMs = getSafeLong(preferences, "passcodeRetryInMs", 0);
+            lastUptimeMillis = getSafeLong(preferences, "lastUptimeMillis", 0);
+            badPasscodeTries = getSafeInt(preferences, "badPasscodeTries", 0);
+            autoLockIn = getSafeInt(preferences, "autoLockIn", 60 * 60);
+            lastPauseTime = getSafeInt(preferences, "lastPauseTime", 0);
+            useFingerprintLock = getSafeBoolean(preferences, "useFingerprint", true);
+            allowScreenCapture = getSafeBoolean(preferences, "allowScreenCapture", false);
+            lastLocalId = getSafeInt(preferences, "lastLocalId", -210000);
+            pushString = getSafeString(preferences, "pushString2", "");
+            pushType = getSafeInt(preferences, "pushType", PushListenerController.PUSH_TYPE_FIREBASE);
+            pushStatSent = getSafeBoolean(preferences, "pushStatSent", false);
+            passportConfigJson = getSafeString(preferences, "passportConfigJson", "");
+            passportConfigHash = getSafeInt(preferences, "passportConfigHash", 0);
+            storageCacheDir = getSafeString(preferences, "storageCacheDir", null);
+            proxyRotationEnabled = getSafeBoolean(preferences, "proxyRotationEnabled", false);
+            proxyRotationTimeout = getSafeInt(preferences, "proxyRotationTimeout", ProxyRotationController.DEFAULT_TIMEOUT_INDEX);
+            String authKeyString = getSafeString(preferences, "pushAuthKey", null);
             if (!TextUtils.isEmpty(authKeyString)) {
-                pushAuthKey = Base64.decode(authKeyString, Base64.DEFAULT);
+                try {
+                    pushAuthKey = Base64.decode(authKeyString, Base64.DEFAULT);
+                } catch (IllegalArgumentException error) {
+                    FileLog.e("Ignoring malformed pushAuthKey", error);
+                    preferences.edit().remove("pushAuthKey").apply();
+                    pushAuthKey = null;
+                }
             }
 
             if (passcodeHash.length() > 0 && lastPauseTime == 0) {
                 lastPauseTime = (int) (SystemClock.elapsedRealtime() / 1000 - 60 * 10);
             }
 
-            String passcodeSaltString = preferences.getString("passcodeSalt", "");
+            String passcodeSaltString = getSafeString(preferences, "passcodeSalt", "");
             if (passcodeSaltString.length() > 0) {
-                passcodeSalt = Base64.decode(passcodeSaltString, Base64.DEFAULT);
+                try {
+                    passcodeSalt = Base64.decode(passcodeSaltString, Base64.DEFAULT);
+                } catch (IllegalArgumentException error) {
+                    FileLog.e("Ignoring malformed passcodeSalt", error);
+                    preferences.edit().remove("passcodeSalt").apply();
+                    passcodeSalt = new byte[0];
+                }
             } else {
                 passcodeSalt = new byte[0];
             }
-            lastUpdateCheckTime = preferences.getLong("appUpdateCheckTime", System.currentTimeMillis());
+            lastUpdateCheckTime = getSafeLong(preferences, "appUpdateCheckTime", System.currentTimeMillis());
             try {
-                String update = preferences.getString("appUpdate", null);
+                String update = getSafeString(preferences, "appUpdate", null);
                 if (update != null) {
-                    pendingAppUpdateBuildVersion = preferences.getInt("appUpdateBuild", buildVersion());
+                    pendingAppUpdateBuildVersion = getSafeInt(preferences, "appUpdateBuild", buildVersion());
                     byte[] arr = Base64.decode(update, Base64.DEFAULT);
                     if (arr != null) {
                         SerializedData data = new SerializedData(arr);
@@ -593,99 +675,101 @@ public class SharedConfig {
 
             preferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
             SaveToGallerySettingsHelper.load(preferences);
-            mapPreviewType = preferences.getInt("mapPreviewType", 2);
-            searchEngineType = preferences.getInt("searchEngineType", 0);
-            raiseToListen = preferences.getBoolean("raise_to_listen", true);
-            raiseToSpeak = preferences.getBoolean("raise_to_speak", false);
-            nextMediaTap = preferences.getBoolean("next_media_on_tap", true);
-            recordViaSco = preferences.getBoolean("record_via_sco", false);
-            adaptableColorInBrowser = preferences.getBoolean("adaptableBrowser", false);
-            onlyLocalInstantView = preferences.getBoolean("onlyLocalInstantView", BuildVars.DEBUG_PRIVATE_VERSION);
-            directShare = preferences.getBoolean("direct_share", true);
-            shuffleMusic = preferences.getBoolean("shuffleMusic", false);
-            playOrderReversed = !shuffleMusic && preferences.getBoolean("playOrderReversed", false);
-            inappCamera = preferences.getBoolean("inappCamera", true);
+            mapPreviewType = getSafeInt(preferences, "mapPreviewType", 2);
+            searchEngineType = getSafeInt(preferences, "searchEngineType", 0);
+            raiseToListen = getSafeBoolean(preferences, "raise_to_listen", true);
+            raiseToSpeak = getSafeBoolean(preferences, "raise_to_speak", false);
+            nextMediaTap = getSafeBoolean(preferences, "next_media_on_tap", true);
+            recordViaSco = getSafeBoolean(preferences, "record_via_sco", false);
+            adaptableColorInBrowser = getSafeBoolean(preferences, "adaptableBrowser", false);
+            onlyLocalInstantView = getSafeBoolean(preferences, "onlyLocalInstantView", BuildVars.DEBUG_PRIVATE_VERSION);
+            directShare = getSafeBoolean(preferences, "direct_share", true);
+            shuffleMusic = getSafeBoolean(preferences, "shuffleMusic", false);
+            playOrderReversed = !shuffleMusic && getSafeBoolean(preferences, "playOrderReversed", false);
+            inappCamera = getSafeBoolean(preferences, "inappCamera", true);
             hasCameraCache = preferences.contains("cameraCache");
-            repeatMode = preferences.getInt("repeatMode", 0);
-            fontSize = preferences.getInt("fons_size", AndroidUtilities.isTablet() && !AndroidUtilities.isFold() ? 18 : 16);
+            roundCamera16to9 = true;
+            repeatMode = getSafeInt(preferences, "repeatMode", 0);
+            fontSize = getSafeInt(preferences, "fons_size", AndroidUtilities.isTablet() && !AndroidUtilities.isFold() ? 18 : 16);
             fontSizeIsDefault = !preferences.contains("fons_size");
-            bubbleRadius = preferences.getInt("bubbleRadius", 17);
-            ivFontSize = preferences.getInt("iv_font_size", fontSize);
-            allowBigEmoji = preferences.getBoolean("allowBigEmoji", true);
-            useSystemEmoji = preferences.getBoolean("useSystemEmoji", false);
-            useSystemBoldFont = preferences.getBoolean("useSystemBoldFont", false);
-            forceForumTabs = preferences.getBoolean("forceForumTabs", false);
-            frameMetricsEnabled = preferences.getBoolean("frameMetricsEnabled", false);
+            bubbleRadius = getSafeInt(preferences, "bubbleRadius", 17);
+            ivFontSize = getSafeInt(preferences, "iv_font_size", fontSize);
+            allowBigEmoji = getSafeBoolean(preferences, "allowBigEmoji", true);
+            useSystemEmoji = getSafeBoolean(preferences, "useSystemEmoji", false);
+            useSystemBoldFont = getSafeBoolean(preferences, "useSystemBoldFont", false);
+            forceForumTabs = getSafeBoolean(preferences, "forceForumTabs", false);
+            fastWallpaperDisabled = getSafeBoolean(preferences, "fastWallpaperDisabled", false);
+            frameMetricsEnabled = getSafeBoolean(preferences, "frameMetricsEnabled", false);
             if (useSystemBoldFont) {
                 AndroidUtilities.mediumTypeface = null;
             }
-            streamMedia = preferences.getBoolean("streamMedia", true);
-            saveStreamMedia = preferences.getBoolean("saveStreamMedia", true);
-            pauseMusicOnRecord = preferences.getBoolean("pauseMusicOnRecord", true);
-            pauseMusicOnMedia = preferences.getBoolean("pauseMusicOnMedia", false);
-            // compact mode is still in development: private beta only
-            compactMode = preferences.getBoolean("compactMode", false);
-            forceDisableTabletMode = preferences.getBoolean("forceDisableTabletMode", false);
-            streamAllVideo = preferences.getBoolean("streamAllVideo", BuildVars.DEBUG_VERSION);
-            streamMkv = preferences.getBoolean("streamMkv", false);
-            suggestStickers = preferences.getInt("suggestStickers", 0);
-            suggestAnimatedEmoji = preferences.getBoolean("suggestAnimatedEmoji", true);
-            overrideDevicePerformanceClass = preferences.getInt("overrideDevicePerformanceClass", -1);
-            devicePerformanceClass = preferences.getInt("devicePerformanceClass", -1);
-            sortContactsByName = preferences.getBoolean("sortContactsByName", false);
-            sortFilesByName = preferences.getBoolean("sortFilesByName", false);
-            noSoundHintShowed = preferences.getBoolean("noSoundHintShowed", false);
-            directShareHash = preferences.getString("directShareHash2", null);
-            useThreeLinesLayout = preferences.getBoolean("useThreeLinesLayout", false);
-            archiveHidden = preferences.getBoolean("archiveHidden", false);
-            distanceSystemType = preferences.getInt("distanceSystemType", 0);
-            keepMedia = preferences.getInt("keep_media", CacheByChatsController.KEEP_MEDIA_ONE_MONTH);
-            debugWebView = preferences.getBoolean("debugWebView", false);
-            widgetStaticLayers = preferences.getBoolean("widgetStaticLayers", true);
-            lastKeepMediaCheckTime = preferences.getInt("lastKeepMediaCheckTime", 0);
-            lastLogsCheckTime = preferences.getInt("lastLogsCheckTime", 0);
-            searchMessagesAsListUsed = preferences.getBoolean("searchMessagesAsListUsed", false);
-            stickersReorderingHintUsed = preferences.getBoolean("stickersReorderingHintUsed", false);
-            storyReactionsLongPressHint = preferences.getBoolean("storyReactionsLongPressHint", false);
-            storiesIntroShown = preferences.getBoolean("storiesIntroShown", false);
-            textSelectionHintShows = preferences.getInt("textSelectionHintShows", 0);
-            scheduledOrNoSoundHintShows = preferences.getInt("scheduledOrNoSoundHintShows", 0);
-            scheduledOrNoSoundHintSeenAt = preferences.getLong("scheduledOrNoSoundHintSeenAt", 0);
-            scheduledHintShows = preferences.getInt("scheduledHintShows", 0);
-            scheduledHintSeenAt = preferences.getLong("scheduledHintSeenAt", 0);
-            forwardingOptionsHintShown = preferences.getBoolean("forwardingOptionsHintShown", false);
-            replyingOptionsHintShown = preferences.getBoolean("replyingOptionsHintShown", false);
-            lockRecordAudioVideoHint = preferences.getInt("lockRecordAudioVideoHint", 0);
-            disableVoiceAudioEffects = preferences.getBoolean("disableVoiceAudioEffects", false);
-            noiseSupression = preferences.getBoolean("noiseSupression", false);
-            chatSwipeAction = preferences.getInt("ChatSwipeAction", -1);
-            messageSeenHintCount = preferences.getInt("messageSeenCount", 3);
-            emojiInteractionsHintCount = preferences.getInt("emojiInteractionsHintCount", 3);
-            dayNightThemeSwitchHintCount = preferences.getInt("dayNightThemeSwitchHintCount", 3);
-            stealthModeSendMessageConfirm = preferences.getInt("stealthModeSendMessageConfirm", 2);
-            mediaColumnsCount = preferences.getInt("mediaColumnsCount", 3);
-            storiesColumnsCount = preferences.getInt("storiesColumnsCount", 3);
-            fastScrollHintCount = preferences.getInt("fastScrollHintCount", 3);
-            dontAskManageStorage = preferences.getBoolean("dontAskManageStorage", false);
-            hasEmailLogin = preferences.getBoolean("hasEmailLogin", false);
-            isFloatingDebugActive = preferences.getBoolean("floatingDebugActive", false);
-            updateStickersOrderOnSend = preferences.getBoolean("updateStickersOrderOnSend", true);
-            dayNightWallpaperSwitchHint = preferences.getInt("dayNightWallpaperSwitchHint", 0);
-            useNewBlur = preferences.getBoolean("useNewBlur", true);
-            useSurfaceInStories = preferences.getBoolean("useSurfaceInStories", Build.VERSION.SDK_INT >= 30);
-            payByInvoice = preferences.getBoolean("payByInvoice", false);
-            photoViewerBlur = preferences.getBoolean("photoViewerBlur", true);
-            multipleReactionsPromoShowed = preferences.getBoolean("multipleReactionsPromoShowed", false);
-            callEncryptionHintDisplayedCount = preferences.getInt("callEncryptionHintDisplayedCount", 0);
-            debugVideoQualities = preferences.getBoolean("debugVideoQualities", false);
-            debugViewMetrics = preferences.getBoolean("debugViewMetrics", false);
-            photoHighQualityDefault = preferences.getBoolean("photoHighQualityDefault", false);
-            photoLiveDefault = preferences.getBoolean("photoLiveDefault", false);
+            streamMedia = getSafeBoolean(preferences, "streamMedia", true);
+            saveStreamMedia = getSafeBoolean(preferences, "saveStreamMedia", true);
+            pauseMusicOnRecord = getSafeBoolean(preferences, "pauseMusicOnRecord", true);
+            pauseMusicOnMedia = getSafeBoolean(preferences, "pauseMusicOnMedia", false);
+            forceDisableTabletMode = getSafeBoolean(preferences, "forceDisableTabletMode", false);
+            streamAllVideo = getSafeBoolean(preferences, "streamAllVideo", BuildVars.DEBUG_VERSION);
+            streamMkv = getSafeBoolean(preferences, "streamMkv", false);
+            suggestStickers = getSafeInt(preferences, "suggestStickers", 0);
+            suggestAnimatedEmoji = getSafeBoolean(preferences, "suggestAnimatedEmoji", true);
+            overrideDevicePerformanceClass = getSafeInt(preferences, "overrideDevicePerformanceClass", -1);
+            devicePerformanceClass = getSafeInt(preferences, "devicePerformanceClass", -1);
+            sortContactsByName = getSafeBoolean(preferences, "sortContactsByName", false);
+            sortFilesByName = getSafeBoolean(preferences, "sortFilesByName", false);
+            noSoundHintShowed = getSafeBoolean(preferences, "noSoundHintShowed", false);
+            directShareHash = getSafeString(preferences, "directShareHash2", null);
+            useThreeLinesLayout = getSafeBoolean(preferences, "useThreeLinesLayout", false);
+            archiveHidden = getSafeBoolean(preferences, "archiveHidden", false);
+            distanceSystemType = getSafeInt(preferences, "distanceSystemType", 0);
+            keepMedia = getSafeInt(preferences, "keep_media", CacheByChatsController.KEEP_MEDIA_ONE_MONTH);
+            debugWebView = getSafeBoolean(preferences, "debugWebView", false);
+            lastKeepMediaCheckTime = getSafeInt(preferences, "lastKeepMediaCheckTime", 0);
+            lastLogsCheckTime = getSafeInt(preferences, "lastLogsCheckTime", 0);
+            searchMessagesAsListUsed = getSafeBoolean(preferences, "searchMessagesAsListUsed", false);
+            stickersReorderingHintUsed = getSafeBoolean(preferences, "stickersReorderingHintUsed", false);
+            storyReactionsLongPressHint = getSafeBoolean(preferences, "storyReactionsLongPressHint", false);
+            storiesIntroShown = getSafeBoolean(preferences, "storiesIntroShown", false);
+            textSelectionHintShows = getSafeInt(preferences, "textSelectionHintShows", 0);
+            scheduledOrNoSoundHintShows = getSafeInt(preferences, "scheduledOrNoSoundHintShows", 0);
+            scheduledOrNoSoundHintSeenAt = getSafeLong(preferences, "scheduledOrNoSoundHintSeenAt", 0);
+            scheduledHintShows = getSafeInt(preferences, "scheduledHintShows", 0);
+            scheduledHintSeenAt = getSafeLong(preferences, "scheduledHintSeenAt", 0);
+            forwardingOptionsHintShown = getSafeBoolean(preferences, "forwardingOptionsHintShown", false);
+            replyingOptionsHintShown = getSafeBoolean(preferences, "replyingOptionsHintShown", false);
+            lockRecordAudioVideoHint = getSafeInt(preferences, "lockRecordAudioVideoHint", 0);
+            disableVoiceAudioEffects = getSafeBoolean(preferences, "disableVoiceAudioEffects", false);
+            noiseSupression = getSafeBoolean(preferences, "noiseSupression", false);
+            chatSwipeAction = getSafeInt(preferences, "ChatSwipeAction", -1);
+            messageSeenHintCount = getSafeInt(preferences, "messageSeenCount", 3);
+            emojiInteractionsHintCount = getSafeInt(preferences, "emojiInteractionsHintCount", 3);
+            dayNightThemeSwitchHintCount = getSafeInt(preferences, "dayNightThemeSwitchHintCount", 3);
+            stealthModeSendMessageConfirm = getSafeInt(preferences, "stealthModeSendMessageConfirm", 2);
+            mediaColumnsCount = getSafeInt(preferences, "mediaColumnsCount", 3);
+            storiesColumnsCount = getSafeInt(preferences, "storiesColumnsCount", 3);
+            fastScrollHintCount = getSafeInt(preferences, "fastScrollHintCount", 3);
+            dontAskManageStorage = getSafeBoolean(preferences, "dontAskManageStorage", false);
+            hasEmailLogin = getSafeBoolean(preferences, "hasEmailLogin", false);
+            isFloatingDebugActive = getSafeBoolean(preferences, "floatingDebugActive", false);
+            updateStickersOrderOnSend = getSafeBoolean(preferences, "updateStickersOrderOnSend", false);
+            dayNightWallpaperSwitchHint = getSafeInt(preferences, "dayNightWallpaperSwitchHint", 0);
+            bigCameraForRound = getSafeBoolean(preferences, "bigCameraForRound", false);
+            useNewBlur = getSafeBoolean(preferences, "useNewBlur", true);
+            useCamera2Force = !preferences.contains("useCamera2Force_2") ? null : getSafeBoolean(preferences, "useCamera2Force_2", false);
+            useSurfaceInStories = getSafeBoolean(preferences, "useSurfaceInStories", Build.VERSION.SDK_INT >= 30);
+            payByInvoice = getSafeBoolean(preferences, "payByInvoice", false);
+            photoViewerBlur = getSafeBoolean(preferences, "photoViewerBlur", true);
+            multipleReactionsPromoShowed = getSafeBoolean(preferences, "multipleReactionsPromoShowed", false);
+            callEncryptionHintDisplayedCount = getSafeInt(preferences, "callEncryptionHintDisplayedCount", 0);
+            debugVideoQualities = getSafeBoolean(preferences, "debugVideoQualities", false);
+            shadowsInSections = getSafeBoolean(preferences, "shadowsInSections", false);
+            debugViewMetrics = getSafeBoolean(preferences, "debugViewMetrics", false);
+            photoHighQualityDefault = getSafeBoolean(preferences, "photoHighQualityDefault", false);
+            photoLiveDefault = getSafeBoolean(preferences, "photoLiveDefault", false);
 
             loadDebugConfig(preferences);
 
             preferences = ApplicationLoader.applicationContext.getSharedPreferences("Notifications", Activity.MODE_PRIVATE);
-            showNotificationsForAllAccounts = preferences.getBoolean("AllAccounts", true);
+            showNotificationsForAllAccounts = getSafeBoolean(preferences, "AllAccounts", true);
 
             configLoaded = true;
         }
@@ -703,8 +787,8 @@ public class SharedConfig {
     public static void updateTabletConfig() {
         if (fontSizeIsDefault) {
             SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
-            fontSize = preferences.getInt("fons_size", AndroidUtilities.isTablet() && !AndroidUtilities.isFold() ? 18 : 16);
-            ivFontSize = preferences.getInt("iv_font_size", fontSize);
+            fontSize = getSafeInt(preferences, "fons_size", AndroidUtilities.isTablet() && !AndroidUtilities.isFold() ? 18 : 16);
+            ivFontSize = getSafeInt(preferences, "iv_font_size", fontSize);
         }
     }
 
@@ -789,24 +873,24 @@ public class SharedConfig {
     }
 
     public static boolean setNewAppVersionAvailable(TLRPC.TL_help_appUpdate update) {
-        String updateVersionString = null;
+        //String updateVersionString = null;
         int versionCode = 0;
         try {
             PackageInfo packageInfo = ApplicationLoader.applicationContext.getPackageManager().getPackageInfo(ApplicationLoader.applicationContext.getPackageName(), 0);
             versionCode = packageInfo.versionCode;
-            updateVersionString = packageInfo.versionName;
+            //updateVersionString = packageInfo.versionName;
         } catch (Exception e) {
             FileLog.e(e);
         }
         if (versionCode == 0) {
             versionCode = buildVersion();
         }
-        if (updateVersionString == null) {
-            updateVersionString = BuildVars.BUILD_VERSION_STRING;
-        }
-        if (update.version == null || versionBiggerOrEqual(updateVersionString, update.version)) {
-            return false;
-        }
+        //if (updateVersionString == null) {
+        //    updateVersionString = BuildVars.BUILD_VERSION_STRING;
+        //}
+        //if (update.version == null || versionBiggerOrEqual(updateVersionString, update.version)) {
+        //    return false;
+        //}
         pendingAppUpdate = update;
         pendingAppUpdateBuildVersion = versionCode;
         saveConfig();
@@ -876,7 +960,6 @@ public class SharedConfig {
         autoLockIn = 60 * 60;
         lastPauseTime = 0;
         useFingerprintLock = true;
-        walletUseFingerprintLock = true;
         isWaitingForPasscodeEnter = false;
         allowScreenCapture = false;
         textSelectionHintShows = 0;
@@ -1084,11 +1167,6 @@ public class SharedConfig {
         editor.apply();
     }
 
-    public static void toggleWidgetStaticLayers() {
-        widgetStaticLayers = !widgetStaticLayers;
-        MessagesController.getGlobalMainSettings().edit().putBoolean("widgetStaticLayers", widgetStaticLayers).apply();
-    }
-
     public static void toggleDebugWebView() {
         debugWebView = !debugWebView;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
@@ -1137,6 +1215,14 @@ public class SharedConfig {
         editor.apply();
     }
 
+    public static void toggleFastWallpaperDisabled() {
+        fastWallpaperDisabled = !fastWallpaperDisabled;
+        SharedPreferences preferences = MessagesController.getGlobalMainSettings();
+        SharedPreferences.Editor editor = preferences.edit();
+        editor.putBoolean("fastWallpaperDisabled", fastWallpaperDisabled);
+        editor.apply();
+    }
+
     public static void toggleFrameMetricsEnabled() {
         frameMetricsEnabled = !frameMetricsEnabled;
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
@@ -1174,7 +1260,7 @@ public class SharedConfig {
 
     public static void setRepeatMode(int mode) {
         repeatMode = mode;
-        if (repeatMode < 0 || repeatMode > 2) {
+        if (repeatMode < 0 || repeatMode > AudioPlayerAlert.PLAY_ONCE) {
             repeatMode = 0;
         }
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
@@ -1357,6 +1443,13 @@ public class SharedConfig {
         editor.apply();
     }
 
+    public static void setSmoothKeyboard(boolean smoothKeyboard) {
+        SharedPreferences preferences = MessagesController.getGlobalMainSettings();
+        SharedPreferences.Editor editor = preferences.edit();
+        editor.putBoolean("smoothKeyboard2", smoothKeyboard);
+        editor.commit();
+    }
+
     public static void togglePauseMusicOnRecord() {
         pauseMusicOnRecord = !pauseMusicOnRecord;
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
@@ -1370,19 +1463,6 @@ public class SharedConfig {
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
         SharedPreferences.Editor editor = preferences.edit();
         editor.putBoolean("pauseMusicOnMedia", pauseMusicOnMedia);
-        editor.apply();
-    }
-
-    /** Compact mode of a dialog: the app's setting, and agent bot chats are always compact. */
-    public static boolean isCompactMode(int currentAccount, long dialogId) {
-        return compactMode || dialogId > 0 && AppGlobalConfig.getInstance(currentAccount).agentBotIds.contains(dialogId);
-    }
-
-    public static void toggleCompactMode() {
-        compactMode = !compactMode;
-        SharedPreferences preferences = MessagesController.getGlobalMainSettings();
-        SharedPreferences.Editor editor = preferences.edit();
-        editor.putBoolean("compactMode", compactMode);
         editor.apply();
     }
 
@@ -1406,6 +1486,14 @@ public class SharedConfig {
         editor.apply();
     }
 
+    public static void toggleRoundCamera16to9() {
+        roundCamera16to9 = !roundCamera16to9;
+        SharedPreferences preferences = MessagesController.getGlobalMainSettings();
+        SharedPreferences.Editor editor = preferences.edit();
+        editor.putBoolean("roundCamera16to9", roundCamera16to9);
+        editor.apply();
+    }
+
     public static void setDistanceSystemType(int type) {
         distanceSystemType = type;
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
@@ -1415,56 +1503,116 @@ public class SharedConfig {
         LocaleController.resetImperialSystemType();
     }
 
-    public static void loadProxyList() {
+    public static void setProxyEnable(boolean enable) {
+        if (enable && currentProxy == null) {
+            enable = false;
+        }
+
+        SharedPreferences preferences = MessagesController.getGlobalMainSettings();
+        preferences.edit().putBoolean("proxy_enabled", enable).apply();
+
+        ProxyInfo finalInfo = currentProxy;
+        boolean finalEnable = enable;
+        Utilities.globalQueue.postRunnable(() -> {
+            if (finalEnable) {
+                ConnectionsManager.setProxySettings(true, finalInfo.address, finalInfo.port, finalInfo.username, finalInfo.password, finalInfo.secret);
+            } else {
+                ConnectionsManager.setProxySettings(false, "", 0, "", "", "");
+            }
+            AndroidUtilities.runOnUIThread(() -> NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged));
+
+        });
+
+    }
+
+    public static void setCurrentProxy(@Nullable ProxyInfo info) {
+        currentProxy = info;
+        MessagesController.getGlobalMainSettings().edit()
+                .putInt("current_proxy", info == null ? 0 : info.hashCode())
+                .apply();
+
+        setProxyEnable(info != null);
+
+    }
+
+    public static synchronized void loadProxyList() {
         if (proxyListLoaded) {
             return;
         }
-        final SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
-        final ProxySettings proxySettings = ProxySettings.fromSharedPreferences(preferences);
+        SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
+        String proxyAddress = getSafeString(preferences, "proxy_ip", "");
+        String proxyUsername = getSafeString(preferences, "proxy_user", "");
+        String proxyPassword = getSafeString(preferences, "proxy_pass", "");
+        String proxySecret = getSafeString(preferences, "proxy_secret", "");
+        int proxyPort = getSafeInt(preferences, "proxy_port", 1080);
 
-        proxyListLoaded = true;
         proxyList.clear();
         currentProxy = null;
-        String list = preferences.getString("proxy_list", null);
+        String list = getSafeString(preferences, "proxy_list", null);
+        boolean listCorrupt = false;
         if (!TextUtils.isEmpty(list)) {
-            byte[] bytes = Base64.decode(list, Base64.DEFAULT);
-            SerializedData data = new SerializedData(bytes);
-            int count = data.readInt32(false);
-            if (count == -1) { // V2 or newer
-                int version = data.readByte(false);
-
-                if (version == PROXY_SCHEMA_V2 || version == PROXY_SCHEMA_V3) {
-                    count = data.readInt32(false);
-
-                    for (int i = 0; i < count; i++) {
-                        final ProxyInfo info = ProxyInfo.fromSerializedData(version, data);
-                        proxyList.add(0, info);
-                        if (currentProxy == null && proxySettings.isValid()) {
-                            if (Objects.equals(proxySettings, info.settings)) {
-                                currentProxy = info;
-                            }
-                        }
-                    }
-                } else {
-                    FileLog.e("Unknown proxy schema version: " + version);
+            SerializedData data = null;
+            try {
+                if (list.length() > 4 * 1024 * 1024) {
+                    throw new IllegalArgumentException("Proxy list exceeds size limit");
                 }
-            } else {
-                for (int a = 0; a < count; a++) {
-                    final ProxyInfo info = ProxyInfo.fromSerializedData(0, data);
-                    proxyList.add(0, info);
-                    if (currentProxy == null && proxySettings.isValid()) {
-                        if (Objects.equals(proxySettings, info.settings)) {
-                            currentProxy = info;
-                        }
+                byte[] bytes = Base64.decode(list, Base64.DEFAULT);
+                data = new SerializedData(bytes);
+                int count = data.readInt32(false);
+                boolean version2 = count == -1;
+                if (version2) {
+                    int version = data.readByte(false);
+                    if (version != PROXY_SCHEMA_V2) {
+                        throw new IllegalArgumentException("Unsupported proxy schema: " + version);
                     }
+                    count = data.readInt32(false);
+                }
+                if (count < 0 || count > 1000) {
+                    throw new IllegalArgumentException("Invalid proxy count: " + count);
+                }
+                for (int i = 0; i < count; i++) {
+                    String address = data.readString(false);
+                    int port = data.readInt32(false);
+                    String username = data.readString(false);
+                    String password = data.readString(false);
+                    String secret = data.readString(false);
+                    if (TextUtils.isEmpty(address) || port < 1 || port > 65535) {
+                        throw new IllegalArgumentException("Invalid proxy entry at index " + i);
+                    }
+                    ProxyInfo info = new ProxyInfo(address, port, username, password, secret);
+                    if (version2) {
+                        info.ping = data.readInt64(false);
+                        info.availableCheckTime = data.readInt64(false);
+                    }
+                    proxyList.add(0, info);
+                    if (currentProxy == null && !TextUtils.isEmpty(proxyAddress)
+                            && proxyAddress.equals(info.address) && proxyPort == info.port
+                            && proxyUsername.equals(info.username) && proxyPassword.equals(info.password)) {
+                        currentProxy = info;
+                    }
+                }
+                if (data.remaining() != 0) {
+                    throw new IllegalArgumentException("Unexpected trailing data in proxy list");
+                }
+            } catch (Throwable error) {
+                FileLog.e("Ignoring corrupt proxy_list preference", error);
+                proxyList.clear();
+                currentProxy = null;
+                listCorrupt = true;
+            } finally {
+                if (data != null) {
+                    data.cleanup();
                 }
             }
-            data.cleanup();
         }
-        if (currentProxy == null && proxySettings.isValid()) {
-            ProxyInfo info = currentProxy = new ProxyInfo(proxySettings);
+        if (listCorrupt) {
+            preferences.edit().remove("proxy_list").apply();
+        }
+        if (currentProxy == null && !TextUtils.isEmpty(proxyAddress) && proxyPort >= 1 && proxyPort <= 65535) {
+            ProxyInfo info = currentProxy = new ProxyInfo(proxyAddress, proxyPort, proxyUsername, proxyPassword, proxySecret);
             proxyList.add(0, info);
         }
+        proxyListLoaded = true;
     }
 
     public static void saveProxyList() {
@@ -1487,7 +1635,14 @@ public class SharedConfig {
         serializedData.writeInt32(count);
         for (int a = count - 1; a >= 0; a--) {
             ProxyInfo info = infoToSerialize.get(a);
-            info.toSerializedData(serializedData);
+            serializedData.writeString(info.address != null ? info.address : "");
+            serializedData.writeInt32(info.port);
+            serializedData.writeString(info.username != null ? info.username : "");
+            serializedData.writeString(info.password != null ? info.password : "");
+            serializedData.writeString(info.secret != null ? info.secret : "");
+
+            serializedData.writeInt64(info.ping);
+            serializedData.writeInt64(info.availableCheckTime);
         }
         SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
         preferences.edit().putString("proxy_list", Base64.encodeToString(serializedData.toByteArray(), Base64.NO_WRAP)).apply();
@@ -1499,7 +1654,7 @@ public class SharedConfig {
         int count = proxyList.size();
         for (int a = 0; a < count; a++) {
             ProxyInfo info = proxyList.get(a);
-            if (Objects.equals(proxyInfo.settings, info.settings)) {
+            if (proxyInfo.address.equals(info.address) && proxyInfo.port == info.port && proxyInfo.username.equals(info.username) && proxyInfo.password.equals(info.password) && proxyInfo.secret.equals(info.secret)) {
                 return info;
             }
         }
@@ -1509,7 +1664,8 @@ public class SharedConfig {
     }
 
     public static boolean isProxyEnabled() {
-        return MessagesController.getGlobalMainSettings().getBoolean("proxy_enabled", false) && currentProxy != null;
+        loadProxyList();
+        return getSafeBoolean(MessagesController.getGlobalMainSettings(), "proxy_enabled", false) && currentProxy != null;
     }
 
     public static void deleteProxy(ProxyInfo proxyInfo) {
@@ -1522,22 +1678,36 @@ public class SharedConfig {
             editor.putString("proxy_pass", "");
             editor.putString("proxy_user", "");
             editor.putString("proxy_secret", "");
-            editor.putInt("proxy_type", 0);
             editor.putInt("proxy_port", 1080);
             editor.putBoolean("proxy_enabled", false);
+            editor.putBoolean("proxy_enabled_calls", false);
             editor.apply();
             if (enabled) {
-                ConnectionsManager.setProxySettings(false, null);
+                ConnectionsManager.setProxySettings(false, "", 0, "", "", "");
             }
         }
         proxyList.remove(proxyInfo);
         saveProxyList();
     }
 
+    public static void deleteAllProxy() {
+
+        setCurrentProxy(null);
+
+        proxyListLoaded = false;
+
+        proxyList.clear();
+
+        saveProxyList();
+
+        loadProxyList();
+
+    }
+
     public static void checkSaveToGalleryFiles() {
         Utilities.globalQueue.postRunnable(() -> {
             try {
-                File telegramPath = new File(Environment.getExternalStorageDirectory(), "Telegram");
+                File telegramPath = SharedConfig.getTelegramPath();
                 File imagePath = new File(telegramPath, "Telegram Images");
                 imagePath.mkdir();
                 File videoPath = new File(telegramPath, "Telegram Video");
@@ -1562,6 +1732,28 @@ public class SharedConfig {
                 FileLog.e(e);
             }
         });
+    }
+
+    public static File getTelegramPath() {
+        File path = null;
+        if (!TextUtils.isEmpty(SharedConfig.storageCacheDir)) {
+            if (!Environment.getExternalStorageDirectory().getAbsolutePath().startsWith(SharedConfig.storageCacheDir)) {
+                File[] dirs = ApplicationLoader.applicationContext.getExternalFilesDirs(null);
+                for (File dir : dirs) {
+                    if (dir.getAbsolutePath().startsWith(SharedConfig.storageCacheDir)) {
+                        path = dir;
+                        break;
+                    }
+                }
+            }
+        }
+        if (path == null) {
+            path = ApplicationLoader.applicationContext.getExternalFilesDir(null);
+        }
+        File telegramPath = new File(path, "Telegram");
+        //noinspection ResultOfMethodCallIgnored
+        telegramPath.mkdirs();
+        return telegramPath;
     }
 
     public static int getChatSwipeAction(int currentAccount) {
@@ -1625,7 +1817,19 @@ public class SharedConfig {
             return overrideDevicePerformanceClass;
         }
         if (devicePerformanceClass == -1) {
-            devicePerformanceClass = measureDevicePerformanceClass();
+            switch (NaConfig.INSTANCE.getPerformanceClass().Int()) {
+                case 1:
+                    devicePerformanceClass = PERFORMANCE_CLASS_HIGH;
+                    break;
+                case 2:
+                    devicePerformanceClass = PERFORMANCE_CLASS_AVERAGE;
+                    break;
+                case 3:
+                    devicePerformanceClass = PERFORMANCE_CLASS_LOW;
+                    break;
+                default:
+                    devicePerformanceClass = measureDevicePerformanceClass();
+            }
         }
         return devicePerformanceClass;
     }
@@ -1635,12 +1839,19 @@ public class SharedConfig {
         int cpuCount = ConnectionsManager.CPU_COUNT;
         int memoryClass = ((ActivityManager) ApplicationLoader.applicationContext.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryClass();
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && Build.SOC_MODEL != null) {
-            int hash = Build.SOC_MODEL.toUpperCase().hashCode();
-            for (int i = 0; i < LOW_SOC.length; ++i) {
-                if (LOW_SOC[i] == hash) {
-                    return PERFORMANCE_CLASS_LOW;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                String socModel = Build.SOC_MODEL;
+                if (socModel != null) {
+                    int hash = socModel.toUpperCase().hashCode();
+                    for (int i = 0; i < LOW_SOC.length; ++i) {
+                        if (LOW_SOC[i] == hash) {
+                            return PERFORMANCE_CLASS_LOW;
+                        }
+                    }
                 }
+            } catch (NoSuchFieldError ignored) {
+                // SOC_MODEL field may not exist on some devices
             }
         }
 
@@ -1701,6 +1912,15 @@ public class SharedConfig {
             case PERFORMANCE_CLASS_LOW: return "LOW";
             default: return "UNKNOWN";
         }
+    }
+
+    public static String getPerformanceClassName(int perfClass) {
+        return switch (perfClass) {
+            case PERFORMANCE_CLASS_HIGH -> getString(R.string.PerformanceClassHigh);
+            case PERFORMANCE_CLASS_AVERAGE -> getString(R.string.PerformanceClassAverage);
+            case PERFORMANCE_CLASS_LOW -> getString(R.string.PerformanceClassLow);
+            default -> getString(R.string.PerformanceClassUnknown);
+        };
     }
 
     public static void setMediaColumnsCount(int count) {
@@ -1790,6 +2010,14 @@ public class SharedConfig {
         return getDevicePerformanceClass() <= PERFORMANCE_CLASS_AVERAGE;
     }
 
+    public static void toggleRoundCamera() {
+        bigCameraForRound = !bigCameraForRound;
+        ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE)
+                .edit()
+                .putBoolean("bigCameraForRound", bigCameraForRound)
+                .apply();
+    }
+
     public static void toggleUseNewBlur() {
         useNewBlur = !useNewBlur;
         ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE)
@@ -1798,6 +2026,16 @@ public class SharedConfig {
                 .apply();
     }
 
+    public static boolean isUsingCamera2(int currentAccount) {
+        return useCamera2Force == null ? !MessagesController.getInstance(currentAccount).androidDisableRoundCamera2 : useCamera2Force;
+    }
+
+    public static void toggleUseCamera2(int currentAccount) {
+        ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE)
+                .edit()
+                .putBoolean("useCamera2Force_2", useCamera2Force = !isUsingCamera2(currentAccount))
+                .apply();
+    }
 
 
     @Deprecated
@@ -1837,7 +2075,7 @@ public class SharedConfig {
     public static boolean drawActionBarShadow = true;
 
     private static void loadDebugConfig(SharedPreferences preferences) {
-        drawActionBarShadow = preferences.getBoolean("drawActionBarShadow", true);
+        drawActionBarShadow = getSafeBoolean(preferences, "drawActionBarShadow", true);
     }
 
     public static void saveDebugConfig() {

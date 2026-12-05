@@ -19,8 +19,8 @@ import android.view.MotionEvent;
 import android.widget.EditText;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
-import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.spoilers.SpoilerEffect;
 import org.telegram.ui.Components.spoilers.SpoilersClickDetector;
@@ -68,7 +68,7 @@ public class EditTextEffects extends EditText {
     private boolean clipToPadding;
 
     public EditTextEffects(Context context) {
-        super(context, null, 0, R.style.EditTextNoBackgroundStyle);
+        super(context);
 
         if (Looper.getMainLooper().getThread() == Thread.currentThread()) {
             clickDetector = new SpoilersClickDetector(this, spoilers, this::onSpoilerClicked);
@@ -171,6 +171,9 @@ public class EditTextEffects extends EditText {
                 Layout layout = getLayout();
                 if (text instanceof Spannable && layout != null) {
                     int line = layout.getLineForOffset(start);
+                    // NekoX: Fix official bug: Mention crash
+                    if (start > layout.getText().length())
+                        return;
                     int x = (int) layout.getPrimaryHorizontal(start);
                     int y = (int) ((layout.getLineTop(line) + layout.getLineBottom(line)) / 2f);
 
@@ -292,10 +295,7 @@ public class EditTextEffects extends EditText {
                 !Build.MANUFACTURER.toLowerCase().contains("honor") &&
                 !Build.MANUFACTURER.toLowerCase().contains("huawei") &&
                 !Build.MANUFACTURER.toLowerCase().contains("alps") &&
-                !Build.MANUFACTURER.toLowerCase().contains("vivo") &&
-                !Build.MANUFACTURER.toLowerCase().contains("oppo") &&
-                !Build.MANUFACTURER.toLowerCase().contains("oneplus") &&
-                !Build.MANUFACTURER.toLowerCase().contains("realme")
+                !Build.MANUFACTURER.toLowerCase().contains("vivo")
             ) && (
                 Build.MODEL == null ||
                 !Build.MODEL.toLowerCase().contains("mediapad")

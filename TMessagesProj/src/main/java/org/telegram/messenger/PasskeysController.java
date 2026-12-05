@@ -1,6 +1,9 @@
 package org.telegram.messenger;
 
+import android.app.Activity;
+import android.app.PendingIntent;
 import android.content.Context;
+import android.os.Build;
 import android.os.CancellationSignal;
 import android.util.Base64;
 
@@ -34,10 +37,11 @@ import kotlin.Result;
 import kotlin.coroutines.Continuation;
 import kotlin.coroutines.CoroutineContext;
 import kotlin.coroutines.EmptyCoroutineContext;
+import tw.nekomimi.nekogram.NekoXConfig;
 
+@RequiresApi(api = 28)
 public class PasskeysController {
 
-    @RequiresApi(api = 28)
     public static void create(Context context, int currentAccount, Utilities.Callback2<TL_account.Passkey, String> done) {
         if (!BuildVars.SUPPORTS_PASSKEYS) return;
 
@@ -144,7 +148,6 @@ public class PasskeysController {
         );
     }
 
-    @RequiresApi(api = 28)
     public static Runnable login(Context context, int currentAccount, boolean clickedButton, Utilities.Callback3<Long, TLRPC.auth_Authorization, String> done) {
         if (!BuildVars.SUPPORTS_PASSKEYS) return null;
 
@@ -154,8 +157,8 @@ public class PasskeysController {
         final Runnable[] cancel = new Runnable[1];
 
         final TL_account.initPasskeyLogin req = new TL_account.initPasskeyLogin();
-        req.api_id = BuildVars.APP_ID;
-        req.api_hash = BuildVars.APP_HASH;
+        req.api_id = NekoXConfig.currentAppId();
+        req.api_hash = NekoXConfig.currentAppHash();
         final int requestId = ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
             if (cancelled[0]) return;
             if (err != null) {
@@ -278,6 +281,15 @@ public class PasskeysController {
                 cancel[0].run();
             }
         };
+    }
+
+    public static void openSettings(Activity activity) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                CredentialManager.create(activity).createSettingsPendingIntent().send();
+            }
+        } catch (PendingIntent.CanceledException ignored) {
+        }
     }
 
     public static <T> Continuation<T> ktxCallback(Utilities.Callback2<T, Throwable> done) {

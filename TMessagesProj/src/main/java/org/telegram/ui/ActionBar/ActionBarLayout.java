@@ -61,6 +61,9 @@ import androidx.core.graphics.Insets;
 import androidx.core.math.MathUtils;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.dynamicanimation.animation.FloatValueHolder;
+import androidx.dynamicanimation.animation.SpringAnimation;
+import androidx.dynamicanimation.animation.SpringForce;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
@@ -79,7 +82,6 @@ import org.telegram.ui.EmptyBaseFragment;
 import org.telegram.ui.MainTabsActivity;
 import org.telegram.ui.bots.BotWebViewSheet;
 import org.telegram.ui.Components.Bulletin;
-import org.telegram.ui.Components.AttachSheetDialog;
 import org.telegram.ui.Components.ChatAttachAlert;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.FloatingDebug.FloatingDebugController;
@@ -92,6 +94,10 @@ import org.telegram.ui.Stories.StoryViewer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+
+import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.utils.AndroidUtil;
+import xyz.nextalone.nagram.NaConfig;
 
 public class ActionBarLayout extends FrameLayout implements INavigationLayout, FloatingDebugProvider {
 
@@ -226,8 +232,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         }
 
         private void drawNavigationBarGradient(Canvas canvas, BaseFragment fragment) {
-            // the layers layout is a window in the middle of the screen, the navigation bar is not under it
-            if (isLayersLayout || !drawNavigationBar || !isSupportEdgeToEdge || fragment == null || fragment.getListViewForSimpleGlass() != null) return;
+            if (!drawNavigationBar || !isSupportEdgeToEdge || fragment == null) return;
 
             int height = AndroidUtilities.navigationBarHeight;
             if (height < dp(32)) return;
@@ -288,12 +293,6 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                     }
 
                     drawInsets(canvas, color, drawNavbar);
-                    if (drawNavbar && isSupportEdgeToEdge && getBottomTabsHeight(false) <= 0 && systemAndDisplayInsets != null && systemAndDisplayInsets.bottom > 0) {
-                        // attached sheets are measured above the navigation bar, while an edge-to-edge fragment draws under it
-                        super.dispatchDraw(canvas);
-                        canvas.drawRect(0, getHeight() - systemAndDisplayInsets.bottom, getWidth(), getHeight(), Theme.fillingPaint(color));
-                        return;
-                    }
                 }
             }
             super.dispatchDraw(canvas);
@@ -411,19 +410,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         @Override
         public void addView(View child, int index, ViewGroup.LayoutParams params) {
             super.addView(child, index, params);
-            applyInsets(this);
-        }
-
-        /**
-         * The last insets straight to this container (and the new fragment in it). requestApplyInsets would dispatch
-         * them through the whole window on the next traversal, on every fragment switch (a frame lost to it).
-         */
-        private void applyInsets(View fallback) {
-            if (lastWindowInsetsCompat != null && getParent() == ActionBarLayout.this) {
-                dispatchApplyWindowInsetsInternal(this, lastWindowInsetsCompat);
-            } else if (fallback != null) {
-                ViewCompat.requestApplyInsets(fallback);
-            }
+            ViewCompat.requestApplyInsets(this);
         }
 
         @Override
@@ -450,9 +437,11 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         @Override
         protected void onDraw(@NonNull Canvas canvas) {
             if (fragmentPanTranslationOffset != 0) {
-                int color = Theme.getColor(Theme.key_windowBackgroundWhite);
+                // Huanghun 液态水晶：侧滑返回时露出的这一条原来是纯白，
+                // 在透明玻璃界面上非常刺眼。改为透明，直接透出窗口壁纸兜底层。
+                int color = Color.TRANSPARENT;
                 if (backgroundColor != color) {
-                    backgroundPaint.setColor(backgroundColor = Theme.getColor(Theme.key_windowBackgroundWhite));
+                    backgroundPaint.setColor(backgroundColor = Color.TRANSPARENT);
                 }
                 canvas.drawRect(0, getMeasuredHeight() - fragmentPanTranslationOffset - 3, getMeasuredWidth(), getMeasuredHeight(), backgroundPaint);
             }
@@ -467,7 +456,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             if (this.edgeToEdgeSupportMode != edgeToEdgeSupportMode) {
                 this.edgeToEdgeSupportMode = edgeToEdgeSupportMode;
                 this.isSupportEdgeToEdge = edgeToEdgeSupportMode != EdgeToEdgeSupportMode.NONE;
-                applyInsets((View) getParent());
+                ViewCompat.requestApplyInsets((View) getParent());
             }
         }
         public void setDrawNavigationBar(boolean drawNavigationBar) {
@@ -571,7 +560,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         return (sheetFragment == null || sheetFragment.getLastSheet() == null || !sheetFragment.getLastSheet().isShown());
     }
 
-    private static Drawable headerShadowDrawable;
+    public static Drawable headerShadowDrawable;
     private static Drawable layerShadowDrawable;
     private static Paint scrimPaint;
 
@@ -610,7 +599,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             sheetFragment.setParentLayout(this);
             View fragmentView = sheetFragment.fragmentView;
             if (fragmentView == null) {
-                fragmentView = sheetFragment.performCreateView(parentActivity);
+                fragmentView = sheetFragment.createView(parentActivity);
             }
             if (fragmentView.getParent() != sheetContainer) {
                 AndroidUtilities.removeFromParent(fragmentView);
@@ -651,104 +640,13 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
     private ArrayList<int[]> animateEndColors = new ArrayList<>();
 
     StartColorsProvider startColorsProvider = new StartColorsProvider();
-    public MessageDrawable messageDrawableOutStart;
-    public MessageDrawable messageDrawableOutMediaStart;
+    public Theme.MessageDrawable messageDrawableOutStart;
+    public Theme.MessageDrawable messageDrawableOutMediaStart;
     public ThemeAnimationSettings.onAnimationProgress animationProgressListener;
 
     private ArrayList<ArrayList<ThemeDescription>> themeAnimatorDescriptions = new ArrayList<>();
     private ArrayList<ThemeDescription> presentingFragmentDescriptions;
     private ArrayList<ThemeDescription.ThemeDescriptionDelegate> themeAnimatorDelegate = new ArrayList<>();
-
-    // All theme keys whose color changes in the running theme animation (not only keys some ThemeDescription mentions):
-    // their interpolated value is published as the animated color on every frame, so ThemeBind bindings and
-    // Theme.Colorable hooks animate smoothly without ThemeDescriptions.
-    private int[] themeKeysStart;          // colors of every key before the theme is applied
-    private int[] animatedThemeKeys, animatedThemeKeysStart, animatedThemeKeysEnd;
-    private int animatedThemeKeysCount;
-    private Theme.ResourcesProvider animatedThemeKeysProvider;
-
-    private static int themeKeyColor(int key, Theme.ResourcesProvider resourcesProvider, boolean ignoreAnimation) {
-        if (resourcesProvider != null) {
-            return resourcesProvider.getColor(key);
-        }
-        return Theme.getColor(key, null, ignoreAnimation);
-    }
-
-    private void snapshotThemeKeysStart(Theme.ResourcesProvider resourcesProvider) {
-        try {
-            final int n = Theme.colorsCount;
-            themeKeysStart = new int[n];
-            for (int key = 0; key < n; ++key) {
-                themeKeysStart[key] = themeKeyColor(key, resourcesProvider, false);
-            }
-        } catch (Exception e) {
-            FileLog.e(e);
-            themeKeysStart = null;
-        }
-    }
-
-    private void snapshotThemeKeysEnd(Theme.ResourcesProvider resourcesProvider) {
-        animatedThemeKeysCount = 0;
-        animatedThemeKeysProvider = resourcesProvider;
-        if (themeKeysStart == null) {
-            return;
-        }
-        try {
-            final int n = Math.min(Theme.colorsCount, themeKeysStart.length);
-            if (animatedThemeKeys == null || animatedThemeKeys.length < n) {
-                animatedThemeKeys = new int[n];
-                animatedThemeKeysStart = new int[n];
-                animatedThemeKeysEnd = new int[n];
-            }
-            for (int key = 0; key < n; ++key) {
-                final int end = themeKeyColor(key, resourcesProvider, true);
-                if (end != themeKeysStart[key] && isInterpolatableThemeKey(key, themeKeysStart[key], end)) {
-                    animatedThemeKeys[animatedThemeKeysCount] = key;
-                    animatedThemeKeysStart[animatedThemeKeysCount] = themeKeysStart[key];
-                    animatedThemeKeysEnd[animatedThemeKeysCount] = end;
-                    animatedThemeKeysCount++;
-                }
-            }
-        } catch (Exception e) {
-            FileLog.e(e);
-            animatedThemeKeysCount = 0;
-        } finally {
-            themeKeysStart = null;
-        }
-    }
-
-    /**
-     * Keys that are not plain colors switch at once instead of being blended: numbers and flags (wallpaper rotation and file
-     * offset, the animated-gradient flag), and gradient colors where 0 means "no such gradient stop" (blending a color with 0
-     * gives dark half-transparent stops, e.g. bubbles flashing black).
-     */
-    private static boolean isInterpolatableThemeKey(int key, int start, int end) {
-        if (key == Theme.key_wallpaperFileOffset || key == Theme.key_chat_outBubbleGradientAnimated || key == Theme.key_chat_wallpaper_gradient_rotation) {
-            return false;
-        }
-        if (key == Theme.key_chat_outBubbleGradient1 || key == Theme.key_chat_outBubbleGradient2 || key == Theme.key_chat_outBubbleGradient3
-                || key == Theme.key_chat_wallpaper || key == Theme.key_chat_wallpaper_gradient_to1 || key == Theme.key_chat_wallpaper_gradient_to2 || key == Theme.key_chat_wallpaper_gradient_to3) {
-            return start != 0 && end != 0;
-        }
-        return true;
-    }
-
-    private void applyAnimatedThemeKeys(float value) {
-        for (int i = 0; i < animatedThemeKeysCount; ++i) {
-            final int color = ColorUtils.blendARGB(animatedThemeKeysStart[i], animatedThemeKeysEnd[i], value);
-            if (animatedThemeKeysProvider != null) {
-                animatedThemeKeysProvider.setAnimatedColor(animatedThemeKeys[i], color);
-            } else {
-                Theme.setAnimatedColor(animatedThemeKeys[i], color);
-            }
-        }
-    }
-
-    private void clearAnimatedThemeKeys() {
-        animatedThemeKeysCount = 0;
-        animatedThemeKeysProvider = null;
-        themeKeysStart = null;
-    }
     private AnimatorSet themeAnimatorSet;
     AnimationNotificationsLocker notificationsLocker = new AnimationNotificationsLocker();
     private float themeAnimationValue;
@@ -804,6 +702,12 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             layerShadowDrawable = getResources().getDrawable(R.drawable.layer_shadow);
             headerShadowDrawable = getResources().getDrawable(R.drawable.header_shadow).mutate();
             scrimPaint = new Paint();
+        }
+
+        if (USE_ACTIONBAR_CROSSFADE) {
+            setWillNotDraw(false);
+            menuDrawable = new MenuDrawable(MenuDrawable.TYPE_DEFAULT);
+            menuDrawable.setRoundCap();
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(this, this::onApplyWindowInsets);
@@ -888,7 +792,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             sheetFragment.setParentLayout(this);
             View fragmentView = sheetFragment.fragmentView;
             if (fragmentView == null) {
-                fragmentView = sheetFragment.performCreateView(parentActivity);
+                fragmentView = sheetFragment.createView(parentActivity);
             }
             if (fragmentView.getParent() != sheetContainer) {
                 AndroidUtilities.removeFromParent(fragmentView);
@@ -1219,7 +1123,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             bottomSheetTabsClip.clip(canvas, withShadow, isKeyboardVisible, getWidth(), (int) getY() + getHeight(), 1.0f);
             withShadow = false;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isSheet && (translationX != 0 || overrideWidthOffset != -1)) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isSheet && (!USE_SPRING_ANIMATION || !isTransitionAnimationInProgress() && !animationInProgress) && (translationX != 0 || overrideWidthOffset != -1)) {
             if (child == containerView) {
                 final WindowInsets insets = getRootWindowInsets();
                 if (insets != null) {
@@ -1290,8 +1194,9 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
 
         if (translationX != 0 || overrideWidthOffset != -1) {
             int widthOffset = overrideWidthOffset != -1 ? overrideWidthOffset : width - translationX;
+            int top = getTop(widthOffset, (float) width);
             if (child == containerView) {
-                final int alpha = MathUtils.clamp(255 * widthOffset / dp(20), 0, 255);
+                final int alpha = USE_SPRING_ANIMATION ? MathUtils.clamp(255 * widthOffset / width, 0, 255) : MathUtils.clamp(255 * widthOffset / dp(20), 0, 255);
                 if (alpha > 0) {
                     final int tabsHeight = getBottomTabsHeight(false);
                     final int additionalHeight;
@@ -1304,7 +1209,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || isSheet) {
                         layerShadowDrawable.setBounds(
                                 translationX - layerShadowDrawable.getIntrinsicWidth(),
-                                child.getTop(),
+                                top + child.getTop(),
                                 translationX,
                                 child.getBottom() + additionalHeight
                         );
@@ -1314,11 +1219,11 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                 }
             } else if (child == containerViewBack) {
                 float opacity = MathUtils.clamp(widthOffset / (float) width, 0, 0.8f);
-                scrimPaint.setColor(Color.argb((int) (120 * opacity), 0x00, 0x00, 0x00));
+                scrimPaint.setColor(Color.argb((int) ((USE_SPRING_ANIMATION ? USE_ACTIONBAR_CROSSFADE ? 0x29 : 0x7a : 120) * opacity), 0x00, 0x00, 0x00));
                 if (overrideWidthOffset != -1) {
-                    canvas.drawRect(0, 0, getWidth(), getHeight() * 1.5f, scrimPaint);
+                    canvas.drawRect(0, top, getWidth(), getHeight() * 1.5f, scrimPaint);
                 } else {
-                    canvas.drawRect(clipLeft, 0, clipRight, getHeight() * 1.5f, scrimPaint);
+                    canvas.drawRect(clipLeft, top, clipRight, getHeight() * 1.5f, scrimPaint);
                 }
             }
         }
@@ -1464,6 +1369,13 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         containerViewBack.setTranslationX(0);
         containerView.setLayerType(LAYER_TYPE_NONE, null);
         setInnerTranslationX(0);
+        if (USE_ACTIONBAR_CROSSFADE) {
+            invalidateActionBars();
+        }
+        BaseFragment visibleFragment = getLastFragment();
+        if (visibleFragment != null) {
+            visibleFragment.invalidateSettingsWallpaper();
+        }
     }
 
     private void prepareForMoving() {
@@ -1476,10 +1388,13 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         BaseFragment lastFragment = fragmentsStack.get(fragmentsStack.size() - 2);
         View fragmentView = lastFragment.fragmentView;
         if (fragmentView == null) {
-            fragmentView = lastFragment.performCreateView(parentActivity);
+            fragmentView = lastFragment.createView(parentActivity);
             if (fragmentView != null && lastFragment.isSupportEdgeToEdge() && lastFragment.drawEdgeNavigationBar()) {
                 ViewCompat.setOnApplyWindowInsetsListener(fragmentView, lastFragment::onInsetsInternal);
                 containerViewBack.invalidate();
+            }
+            if (NekoConfig.disableVibration.Bool()) {
+                AndroidUtil.disableHapticFeedback(fragmentView);
             }
         }
         ViewGroup parent = (ViewGroup) fragmentView.getParent();
@@ -1505,7 +1420,10 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         lastFragment.setTitleOverlayTextIfActionBarAttached(titleOverlayText, titleOverlayTextId, overlayAction);
         lastFragment.attachSheets(containerViewBack);
         if (!lastFragment.hasOwnBackground && fragmentView.getBackground() == null) {
-            ThemeBind.backgroundColor(fragmentView, Theme.key_windowBackgroundWhite);
+            // Huanghun 液态水晶：不再用不透明主题白铺页面底。窗口层已经铺了壁纸
+            // 兜底（HuanghunWindowBackgroundDrawable），这里保持透明即可，
+            // 页面自己的壁纸层与玻璃分组会叠在它上面。
+            fragmentView.setBackgroundColor(Color.TRANSPARENT);
         }
         lastFragment.onResume();
         if (themeAnimatorSet != null) {
@@ -1517,6 +1435,11 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         BaseFragment currentFragment = fragmentsStack.get(fragmentsStack.size() - 1);
         currentFragment.prepareFragmentToSlide(true, true);
         lastFragment.prepareFragmentToSlide(false, true);
+
+        if (USE_ACTIONBAR_CROSSFADE) {
+            swipeProgress = 0f;
+            invalidateActionBars();
+        }
     }
 
     @Override
@@ -1569,6 +1492,12 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                             setInnerTranslationX(dx / (float) getWidth() * (5 * dp(56)));
                         } else {
                             containerView.setTranslationX(dx);
+                            if (USE_SPRING_ANIMATION) {
+                                containerViewBack.setTranslationX(-(containerView.getMeasuredWidth() - dx) * 0.35f);
+                                if (USE_ACTIONBAR_CROSSFADE) {
+                                    swipeProgress = MathUtils.clamp((float) dx / containerView.getMeasuredWidth(), 0f, 1f);
+                                }
+                            }
                             setInnerTranslationX(dx);
                         }
                     }
@@ -1598,7 +1527,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                         float velX = velocityTracker.getXVelocity();
                         float velY = velocityTracker.getYVelocity();
                         final boolean backAnimation = (newBackTransitions() ? x < dp(56) / 2 || velX < -1000 : x < containerView.getMeasuredWidth() / 3.0f) && (velX < 3500 || Math.abs(velX) < Math.abs(velY));
-                        animateBackEndAnimation(backAnimation);
+                        animateBackEndAnimation(backAnimation, velX);
                     } else {
                         maybeStartTracking = false;
                         startedTracking = false;
@@ -1660,9 +1589,6 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         if (!currentFragment.onBackPressed(false)) {
             return false;
         }
-        if (currentFragment.simpleActionBar != null && currentFragment.simpleActionBar.hasBackAction()) {
-            return false; // the back closes the menu or the search of the header, see onBackInvoked
-        }
         if (currentFragment.hasShownSheet() || !currentFragment.canBeginSlide()) {
             return false;
         }
@@ -1690,7 +1616,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
     public void onBackCancelled() {
         if (!predictiveInput) return;
         predictiveInput = false;
-        animateBackEndAnimation(true);
+        animateBackEndAnimation(true, 0f);
     }
 
     public void onBackInvoked() {
@@ -1699,7 +1625,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             return;
         }
         predictiveInput = false;
-        animateBackEndAnimation(false);
+        animateBackEndAnimation(false, 0f);
     }
 
     private boolean newBackTransitions() {
@@ -1708,7 +1634,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
 
     private boolean backAnimatorIsBack;
     private AnimatorSet backAnimator;
-    private void animateBackEndAnimation(boolean backAnimation) {
+    private void animateBackEndAnimation(boolean backAnimation, float velX) {
         final BaseFragment currentFragment = !fragmentsStack.isEmpty() ? fragmentsStack.get(fragmentsStack.size() - 1) : null;
         if (currentFragment == null) return;
 
@@ -1716,6 +1642,54 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         AnimatorSet animatorSet = new AnimatorSet();
         float distToMove;
         boolean overrideTransition = currentFragment.shouldOverrideSlideTransition(false, backAnimation);
+
+        if (USE_SPRING_ANIMATION) {
+            FloatValueHolder valueHolder = new FloatValueHolder((x / containerView.getMeasuredWidth()) * SPRING_MULTIPLIER);
+            if (!backAnimation) {
+                currentSpringAnimation = new SpringAnimation(valueHolder)
+                        .setSpring(new SpringForce(SPRING_MULTIPLIER)
+                                .setStiffness(SPRING_STIFFNESS)
+                                .setDampingRatio(SpringForce.DAMPING_RATIO_NO_BOUNCY));
+                if (velX != 0) {
+                    currentSpringAnimation.setStartVelocity(velX / 15f);
+                }
+            } else {
+                currentSpringAnimation = new SpringAnimation(valueHolder)
+                        .setSpring(new SpringForce(0f)
+                                .setStiffness(SPRING_STIFFNESS)
+                                .setDampingRatio(SpringForce.DAMPING_RATIO_NO_BOUNCY));
+            }
+            currentSpringAnimation.addUpdateListener((animation, value, velocity) -> {
+                var progress = value / SPRING_MULTIPLIER;
+                containerView.setTranslationX(progress * containerView.getMeasuredWidth());
+                containerViewBack.setTranslationX(-(containerView.getMeasuredWidth() - progress * containerView.getMeasuredWidth()) * 0.35f);
+                setInnerTranslationX(progress * containerView.getMeasuredWidth());
+                if (USE_ACTIONBAR_CROSSFADE) {
+                    swipeProgress = progress;
+                }
+
+                if (!backAnimation) {
+                    getLastFragment().onTransitionAnimationProgress(false, progress);
+                    getBackgroundFragment().onTransitionAnimationProgress(true, progress);
+                } else {
+                    getBackgroundFragment().onTransitionAnimationProgress(true, 1f - progress);
+                }
+            });
+            currentSpringAnimation.addEndListener((animation, canceled, value, velocity) -> {
+                predictiveBackInProgress = false;
+                onSlideAnimationEnd(backAnimation);
+            });
+            currentSpringAnimation.start();
+
+            animationInProgress = true;
+            layoutToIgnore = containerViewBack;
+
+            if (velocityTracker != null) {
+                velocityTracker.recycle();
+                velocityTracker = null;
+            }
+            return;
+        }
 
         if (!backAnimation) {
             distToMove = Math.abs(containerView.getMeasuredWidth() - x);
@@ -1794,10 +1768,6 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             currentActionBar.closeSearchField();
             return;
         }
-        final BaseFragment lastFragmentForBar = fragmentsStack.get(fragmentsStack.size() - 1);
-        if (!storyViewerAttached() && lastFragmentForBar.simpleActionBar != null && lastFragmentForBar.simpleActionBar.onBackPressed()) {
-            return;
-        }
         if (sheetFragment != null && !sheetFragment.onBackPressed(true)) {
             return;
         }
@@ -1829,6 +1799,12 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             }
             currentAnimation = null;
         }
+        if (currentSpringAnimation != null) {
+            if (byCheck) {
+                currentSpringAnimation.cancel();
+            }
+            currentSpringAnimation = null;
+        }
         if (animationRunnable != null) {
             AndroidUtilities.cancelRunOnUIThread(animationRunnable);
             animationRunnable = null;
@@ -1837,9 +1813,20 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         containerView.setAlpha(1.0f);
         containerView.setScaleX(1.0f);
         containerView.setScaleY(1.0f);
+        containerView.setTranslationX(0);
+        containerView.setTranslationY(0);
         containerViewBack.setAlpha(1.0f);
         containerViewBack.setScaleX(1.0f);
         containerViewBack.setScaleY(1.0f);
+        containerViewBack.setTranslationX(0);
+        containerViewBack.setTranslationY(0);
+        if (USE_ACTIONBAR_CROSSFADE) {
+            invalidateActionBars();
+        }
+        BaseFragment visibleFragment = getLastFragment();
+        if (visibleFragment != null) {
+            visibleFragment.invalidateSettingsWallpaper();
+        }
     }
 
     public BaseFragment getLastFragment() {
@@ -1926,6 +1913,93 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         if (first) {
             animationProgress = 0.0f;
             lastFrameTime = System.nanoTime() / 1000000;
+        }
+        if (USE_SPRING_ANIMATION) {
+            if (USE_ACTIONBAR_CROSSFADE) {
+                swipeProgress = open ? 1f : 0f;
+                invalidateActionBars();
+            }
+            FloatValueHolder valueHolder = new FloatValueHolder(0);
+            currentSpringAnimation = new SpringAnimation(valueHolder)
+                    .setSpring(new SpringForce(SPRING_MULTIPLIER)
+                            .setStiffness(preview ? open ? SPRING_STIFFNESS_PREVIEW : SPRING_STIFFNESS_PREVIEW_OUT : SPRING_STIFFNESS)
+                            .setDampingRatio(preview ? 0.6f : 1f));
+            currentSpringAnimation.addUpdateListener((animation, value, velocity) -> {
+                animationProgress = value / SPRING_MULTIPLIER;
+                if (USE_ACTIONBAR_CROSSFADE) {
+                    swipeProgress = MathUtils.clamp(open ? (1f - animationProgress) : animationProgress, 0f, 1f);
+                }
+                if (newFragment != null) {
+                    newFragment.onTransitionAnimationProgress(true, animationProgress);
+                }
+                if (oldFragment != null) {
+                    oldFragment.onTransitionAnimationProgress(false, animationProgress);
+                }
+                if (preview) {
+                    Integer oldNavigationBarColor = oldFragment != null ? oldFragment.getNavigationBarColor() : null;
+                    Integer newNavigationBarColor = newFragment != null ? newFragment.getNavigationBarColor() : null;
+                    if (newFragment != null && oldNavigationBarColor != null) {
+                        float ratio = MathUtils.clamp(4f * animationProgress, 0f, 1f);
+                        newFragment.setNavigationBarColor(ColorUtils.blendARGB(oldNavigationBarColor, newNavigationBarColor, ratio));
+                    }
+                }
+                float interpolated = animationProgress;
+                float widthNoPaddings = getWidth() - getPaddingLeft() - getPaddingRight();
+                if (open) {
+                    float clampedInterpolated = MathUtils.clamp(interpolated, 0, 1);
+                    if (preview) {
+                        containerView.setTranslationX(0);
+                        containerView.setTranslationY(0);
+
+                        float scale = 0.5f + interpolated * 0.5f;
+                        containerView.setScaleX(scale);
+                        containerView.setScaleY(scale);
+                        containerView.setAlpha(clampedInterpolated);
+
+                        if (previewMenu != null) {
+                            containerView.setTranslationY(AndroidUtilities.dp(40) * (1f - interpolated));
+                            previewMenu.setTranslationY(-AndroidUtilities.dp(40 + 30) * (1f - interpolated));
+                            previewMenu.setScaleX(0.95f + 0.05f * interpolated);
+                            previewMenu.setScaleY(0.95f + 0.05f * interpolated);
+                        }
+                        previewBackgroundDrawable.setAlpha((int) (0x2e * clampedInterpolated));
+                        Theme.moveUpDrawable.setAlpha((int) (255 * clampedInterpolated));
+                        containerView.invalidate();
+                        invalidate();
+                    } else {
+                        containerView.setTranslationX((1.0f - interpolated) * widthNoPaddings);
+                        containerViewBack.setTranslationX(-interpolated * 0.35f * widthNoPaddings);
+                        setInnerTranslationX((1.0f - interpolated) * widthNoPaddings);
+                    }
+                } else {
+                    float clampedReverseInterpolated = MathUtils.clamp(1f - interpolated, 0, 1);
+                    if (preview) {
+                        containerViewBack.setTranslationX(0);
+                        containerViewBack.setTranslationY(0);
+
+                        float scale = 0.5f + (1f - interpolated) * 0.5f;
+                        containerViewBack.setScaleX(scale);
+                        containerViewBack.setScaleY(scale);
+                        containerViewBack.setAlpha(clampedReverseInterpolated);
+                        previewBackgroundDrawable.setAlpha((int) (0x2e * clampedReverseInterpolated));
+                        if (previewMenu == null) {
+                            Theme.moveUpDrawable.setAlpha((int) (255 * clampedReverseInterpolated));
+                        }
+                        containerView.invalidate();
+                        invalidate();
+                    } else {
+                        containerViewBack.setTranslationX(interpolated * widthNoPaddings);
+                        containerView.setTranslationX(-(1f - interpolated) * 0.35f * widthNoPaddings);
+                        setInnerTranslationX(interpolated * widthNoPaddings);
+                    }
+                }
+            });
+            currentSpringAnimation.addEndListener((animation, canceled, value, velocity) -> {
+                onAnimationEndCheck(false);
+                setInnerTranslationX(0);
+            });
+            currentSpringAnimation.start();
+            return;
         }
         AndroidUtilities.runOnUIThread(animationRunnable = new Runnable() {
             @Override
@@ -2119,10 +2193,13 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         fragment.setParentLayout(this);
         View fragmentView = fragment.fragmentView;
         if (fragmentView == null) {
-            fragmentView = fragment.performCreateView(parentActivity);
+            fragmentView = fragment.createView(parentActivity);
             if (fragmentView != null && fragment.isSupportEdgeToEdge() && fragment.drawEdgeNavigationBar()) {
                 ViewCompat.setOnApplyWindowInsetsListener(fragmentView, fragment::onInsetsInternal);
                 containerViewBack.invalidate();
+            }
+            if (NekoConfig.disableVibration.Bool()) {
+                AndroidUtil.disableHapticFeedback(fragmentView);
             }
         } else {
             ViewGroup parent = (ViewGroup) fragmentView.getParent();
@@ -2188,13 +2265,19 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
 
         currentActionBar = fragment.actionBar;
         if (!fragment.hasOwnBackground && fragmentView.getBackground() == null) {
-            ThemeBind.backgroundColor(fragmentView, Theme.key_windowBackgroundWhite);
+            // Huanghun 液态水晶：不再用不透明主题白铺页面底。窗口层已经铺了壁纸
+            // 兜底（HuanghunWindowBackgroundDrawable），这里保持透明即可，
+            // 页面自己的壁纸层与玻璃分组会叠在它上面。
+            fragmentView.setBackgroundColor(Color.TRANSPARENT);
         }
 
         LayoutContainer temp = containerView;
         containerView = containerViewBack;
         containerViewBack = temp;
         containerView.setVisibility(View.VISIBLE);
+        if (USE_ACTIONBAR_CROSSFADE) {
+            swipeProgress = 1f;
+        }
         setInnerTranslationX(0);
         containerView.setTranslationY(0);
 
@@ -2331,15 +2414,26 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                     animation = fragment.onCustomTransitionAnimation(true, () -> onAnimationEndCheck(false));
                 }
                 if (animation == null) {
-                    containerView.setAlpha(0.0f);
-                    if (preview) {
-                        containerView.setTranslationX(0.0f);
-                        containerView.setScaleX(0.9f);
-                        containerView.setScaleY(0.9f);
+                    if (USE_SPRING_ANIMATION) {
+                        if (preview) {
+                            containerView.setAlpha(0.0f);
+                            containerView.setTranslationX(0.0f);
+                            containerView.setScaleX(0.5f);
+                            containerView.setScaleY(0.5f);
+                        } else {
+                            containerView.setTranslationX(getWidth() - getPaddingLeft() - getPaddingRight());
+                        }
                     } else {
-                        containerView.setTranslationX(48.0f);
-                        containerView.setScaleX(1.0f);
-                        containerView.setScaleY(1.0f);
+                        containerView.setAlpha(0.0f);
+                        if (preview) {
+                            containerView.setTranslationX(0.0f);
+                            containerView.setScaleX(0.9f);
+                            containerView.setScaleY(0.9f);
+                        } else {
+                            containerView.setTranslationX(48.0f);
+                            containerView.setScaleX(1.0f);
+                            containerView.setScaleY(1.0f);
+                        }
                     }
                     if (containerView.isKeyboardVisible || containerViewBack.isKeyboardVisible) {
                         if (currentFragment != null && !preview) {
@@ -2503,7 +2597,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
     private void attachView(BaseFragment fragment) {
         View fragmentView = fragment.fragmentView;
         if (fragmentView == null) {
-            fragmentView = fragment.performCreateView(parentActivity);
+            fragmentView = fragment.createView(parentActivity);
             if (fragmentView != null && fragment.isSupportEdgeToEdge() && fragment.drawEdgeNavigationBar()) {
                 ViewCompat.setOnApplyWindowInsetsListener(fragmentView, fragment::onInsetsInternal);
                 containerView.invalidate();
@@ -2516,7 +2610,10 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             }
         }
         if (!fragment.hasOwnBackground && fragmentView.getBackground() == null) {
-            ThemeBind.backgroundColor(fragmentView, Theme.key_windowBackgroundWhite);
+            // Huanghun 液态水晶：不再用不透明主题白铺页面底。窗口层已经铺了壁纸
+            // 兜底（HuanghunWindowBackgroundDrawable），这里保持透明即可，
+            // 页面自己的壁纸层与玻璃分组会叠在它上面。
+            fragmentView.setBackgroundColor(Color.TRANSPARENT);
         }
         containerView.addView(fragmentView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         containerView.setShouldHandleBottomInsets(fragment.getEdgeToEdgeSupportMode());
@@ -2538,7 +2635,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
     private void attachViewTo(BaseFragment fragment, int position) {
         View fragmentView = fragment.fragmentView;
         if (fragmentView == null) {
-            fragmentView = fragment.performCreateView(parentActivity);
+            fragmentView = fragment.createView(parentActivity);
             if (fragmentView != null && fragment.isSupportEdgeToEdge() && fragment.drawEdgeNavigationBar()) {
                 ViewCompat.setOnApplyWindowInsetsListener(fragmentView, fragment::onInsetsInternal);
                 containerView.invalidate();
@@ -2551,7 +2648,10 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             }
         }
         if (!fragment.hasOwnBackground && fragmentView.getBackground() == null) {
-            ThemeBind.backgroundColor(fragmentView, Theme.key_windowBackgroundWhite);
+            // Huanghun 液态水晶：不再用不透明主题白铺页面底。窗口层已经铺了壁纸
+            // 兜底（HuanghunWindowBackgroundDrawable），这里保持透明即可，
+            // 页面自己的壁纸层与玻璃分组会叠在它上面。
+            fragmentView.setBackgroundColor(Color.TRANSPARENT);
         }
         containerView.addView(fragmentView, Utilities.clamp(position, containerView.getChildCount(), 0), LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         containerView.setShouldHandleBottomInsets(fragment.getEdgeToEdgeSupportMode());
@@ -2619,6 +2719,46 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         layoutParams.height = LayoutHelper.MATCH_PARENT;
         fragment.fragmentView.setLayoutParams(layoutParams);
 
+        if (USE_SPRING_ANIMATION) {
+            var view = fragment.fragmentView;
+            rect.set(view.getLeft(), view.getTop(), view.getRight(), view.getBottom());
+            float fromMenuY;
+            if (previewMenu != null) {
+                fromMenuY = previewMenu.getTranslationY();
+            } else {
+                fromMenuY = 0;
+            }
+
+            FloatValueHolder valueHolder = new FloatValueHolder(0);
+            currentSpringAnimation = new SpringAnimation(valueHolder)
+                    .setSpring(new SpringForce(SPRING_MULTIPLIER)
+                            .setStiffness(SPRING_STIFFNESS_PREVIEW_EXPAND)
+                            .setDampingRatio(0.6f));
+            currentSpringAnimation.addUpdateListener((animation, value, velocity) -> {
+                var progress = value / SPRING_MULTIPLIER;
+
+                view.setPivotX(rect.centerX());
+                view.setPivotY(rect.centerY());
+                view.setScaleX(AndroidUtilities.lerp(rect.width() / (float) view.getWidth(), 1f, progress));
+                view.setScaleY(AndroidUtilities.lerp(rect.height() / (float) view.getHeight(), 1f, progress));
+
+                if (previewMenu != null) {
+                    previewMenu.setTranslationY(AndroidUtilities.lerp(fromMenuY, getHeight(), progress));
+                }
+            });
+            currentSpringAnimation.addEndListener((animation, canceled, value, velocity) -> {
+                presentFragmentInternalRemoveOld(false, prevFragment);
+                previewOpenAnimationInProgress = false;
+                fragment.onPreviewOpenAnimationEnd();
+            });
+            currentSpringAnimation.start();
+            if (!NekoConfig.disableVibration.Bool()) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+
+            fragment.setInPreviewMode(false);
+            fragment.setInMenuMode(false);
+            return;
+        }
+
         presentFragmentInternalRemoveOld(false, prevFragment);
 
         AnimatorSet animatorSet = new AnimatorSet();
@@ -2636,7 +2776,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         });
         animatorSet.start();
         try {
-            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            if (!NekoConfig.disableVibration.Bool()) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
         } catch (Exception ignore) {}
 
         containerView.setShouldHandleBottomInsets(fragment.getEdgeToEdgeSupportMode());
@@ -2652,10 +2792,6 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
     @Override
     public void finishPreviewFragment() {
         if (!inPreviewMode && !transitionAnimationPreviewMode) {
-            return;
-        }
-        if (transitionAnimationInProgress && onCloseAnimationEndRunnable != null) {
-            // already closing: closing again would end that animation and then close the fragment below the preview
             return;
         }
         if (delayedOpenAnimationRunnable != null) {
@@ -2689,7 +2825,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         }
 
         if (previousFragment != null) {
-            AndroidUtilities.setLightStatusBar(parentActivity, Theme.getColor(Theme.key_actionBarDefault) == Color.WHITE || (previousFragment.hasForceLightStatusBar() && !Theme.getCurrentTheme().isDark()));
+            AndroidUtilities.setLightStatusBar(parentActivity, ColorUtils.calculateLuminance(Theme.getColor(Theme.key_actionBarDefault)) > 0.7f || (previousFragment.hasForceLightStatusBar() && !Theme.getCurrentTheme().isDark()));
             LayoutContainer temp = containerView;
             containerView = containerViewBack;
             containerViewBack = temp;
@@ -2697,10 +2833,13 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             previousFragment.setParentLayout(this);
             View fragmentView = previousFragment.fragmentView;
             if (fragmentView == null) {
-                fragmentView = previousFragment.performCreateView(parentActivity);
+                fragmentView = previousFragment.createView(parentActivity);
                 if (fragmentView != null && previousFragment.isSupportEdgeToEdge() && previousFragment.drawEdgeNavigationBar()) {
                     ViewCompat.setOnApplyWindowInsetsListener(fragmentView, previousFragment::onInsetsInternal);
                     containerView.invalidate();
+                }
+                if (NekoConfig.disableVibration.Bool()) {
+                    AndroidUtil.disableHapticFeedback(fragmentView);
                 }
             }
 
@@ -2744,7 +2883,10 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             }
             currentActionBar = previousFragment.actionBar;
             if (!previousFragment.hasOwnBackground && fragmentView.getBackground() == null) {
-                ThemeBind.backgroundColor(fragmentView, Theme.key_windowBackgroundWhite);
+                // Huanghun 液态水晶：不再用不透明主题白铺页面底。窗口层已经铺了壁纸
+            // 兜底（HuanghunWindowBackgroundDrawable），这里保持透明即可，
+            // 页面自己的壁纸层与玻璃分组会叠在它上面。
+            fragmentView.setBackgroundColor(Color.TRANSPARENT);
             }
 
             if (needAnimation) {
@@ -2887,10 +3029,13 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         previousFragment.setParentLayout(this);
         View fragmentView = previousFragment.fragmentView;
         if (fragmentView == null) {
-            fragmentView = previousFragment.performCreateView(parentActivity);
+            fragmentView = previousFragment.createView(parentActivity);
             if (fragmentView != null && previousFragment.isSupportEdgeToEdge() && previousFragment.drawEdgeNavigationBar()) {
                 ViewCompat.setOnApplyWindowInsetsListener(fragmentView, previousFragment::onInsetsInternal);
                 containerView.invalidate();
+            }
+            if (NekoConfig.disableVibration.Bool()) {
+                AndroidUtil.disableHapticFeedback(fragmentView);
             }
         } else {
             ViewGroup parent = (ViewGroup) fragmentView.getParent();
@@ -2915,7 +3060,10 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         previousFragment.onBecomeFullyVisible();
         currentActionBar = previousFragment.actionBar;
         if (!previousFragment.hasOwnBackground && fragmentView.getBackground() == null) {
-            ThemeBind.backgroundColor(fragmentView, Theme.key_windowBackgroundWhite);
+            // Huanghun 液态水晶：不再用不透明主题白铺页面底。窗口层已经铺了壁纸
+            // 兜底（HuanghunWindowBackgroundDrawable），这里保持透明即可，
+            // 页面自己的壁纸层与玻璃分组会叠在它上面。
+            fragmentView.setBackgroundColor(Color.TRANSPARENT);
         }
     }
 
@@ -2977,7 +3125,6 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
     @Keep
     public void setThemeAnimationValue(float value) {
         themeAnimationValue = value;
-        applyAnimatedThemeKeys(value);
         for (int j = 0, N = themeAnimatorDescriptions.size(); j < N; j++) {
             ArrayList<ThemeDescription> descriptions = themeAnimatorDescriptions.get(j);
             int[] startColors = animateStartColors.get(j);
@@ -3024,22 +3171,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         if (delegate != null) {
             delegate.onThemeProgress(value);
         }
-        // Colorable views and ThemeBind bindings in every window (this layout, sheets, dialogs, popups, overlays)
-        ThemeBind.updateAllForFrame(value, this);
-        notifyFragmentsThemeColorsChanged();
-    }
-
-    public void notifyFragmentsThemeColorsChanged() {
-        for (int i = 0; i < fragmentsStack.size(); ++i) {
-            if (fragmentsStack.get(i).getFragmentView() == null) {
-                continue; // views not created (or cleared): nothing to recolor
-            }
-            try {
-                fragmentsStack.get(i).onThemeColorsChanged();
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-        }
+        globallyUpdateColors(this);
     }
 
     @Keep
@@ -3110,9 +3242,9 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                     startAnimation = true;
                     if (settings.resourcesProvider != null) {
                         if (messageDrawableOutStart == null) {
-                            messageDrawableOutStart = new MessageDrawable(MessageDrawable.TYPE_TEXT, true, false, startColorsProvider);
+                            messageDrawableOutStart = new Theme.MessageDrawable(Theme.MessageDrawable.TYPE_TEXT, true, false, startColorsProvider);
                             messageDrawableOutStart.isCrossfadeBackground = true;
-                            messageDrawableOutMediaStart = new MessageDrawable(MessageDrawable.TYPE_MEDIA, true, false, startColorsProvider);
+                            messageDrawableOutMediaStart = new Theme.MessageDrawable(Theme.MessageDrawable.TYPE_MEDIA, true, false, startColorsProvider);
                             messageDrawableOutMediaStart.isCrossfadeBackground = true;
                         }
                         startColorsProvider.saveColors(settings.resourcesProvider);
@@ -3122,27 +3254,18 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                     if (fragment.visibleDialog instanceof BottomSheet) {
                         BottomSheet sheet = (BottomSheet) fragment.visibleDialog;
                         addStartDescriptions(sheet.getThemeDescriptions());
-                    } else if (fragment.visibleDialog instanceof AttachSheetDialog) {
-                        addStartDescriptions(((AttachSheetDialog) fragment.visibleDialog).getThemeDescriptions());
                     } else if (fragment.visibleDialog instanceof AlertDialog) {
                         AlertDialog dialog = (AlertDialog) fragment.visibleDialog;
                         addStartDescriptions(dialog.getThemeDescriptions());
                     }
                     if (i == 0) {
                         if (settings.afterStartDescriptionsAddedRunnable != null) {
-                            if (settings.resourcesProvider != null) {
-                                snapshotThemeKeysStart(settings.resourcesProvider);
-                            }
                             settings.afterStartDescriptionsAddedRunnable.run();
                         }
-                        // global theme: start snapshot was taken before Theme.applyTheme (see below)
-                        snapshotThemeKeysEnd(settings.resourcesProvider);
                     }
                     addEndDescriptions(descriptions);
                     if (fragment.visibleDialog instanceof BottomSheet) {
                         addEndDescriptions(((BottomSheet) fragment.visibleDialog).getThemeDescriptions());
-                    } else if (fragment.visibleDialog instanceof AttachSheetDialog) {
-                        addEndDescriptions(((AttachSheetDialog) fragment.visibleDialog).getThemeDescriptions());
                     } else if (fragment.visibleDialog instanceof AlertDialog) {
                         addEndDescriptions(((AlertDialog) fragment.visibleDialog).getThemeDescriptions());
                     }
@@ -3163,7 +3286,6 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                     animateStartColors.clear();
                     animateEndColors.clear();
                     themeAnimatorDelegate.clear();
-                    clearAnimatedThemeKeys();
                     presentingFragmentDescriptions = null;
                     animationProgressListener = null;
                     if (settings.afterAnimationRunnable != null) {
@@ -3194,8 +3316,6 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                             animateStartColors.clear();
                             animateEndColors.clear();
                             themeAnimatorDelegate.clear();
-                            clearAnimatedThemeKeys();
-                    clearAnimatedThemeKeys();
                             Theme.setAnimatingColor(false);
                             presentingFragmentDescriptions = null;
                             animationProgressListener = null;
@@ -3213,8 +3333,6 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                             animateStartColors.clear();
                             animateEndColors.clear();
                             themeAnimatorDelegate.clear();
-                            clearAnimatedThemeKeys();
-                    clearAnimatedThemeKeys();
                             Theme.setAnimatingColor(false);
                             presentingFragmentDescriptions = null;
                             animationProgressListener = null;
@@ -3234,9 +3352,6 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             }
         };
         if (fragmentCount >= 1 && settings.applyTheme && settings.applyTrulyTheme) {
-            if (settings.resourcesProvider == null) {
-                snapshotThemeKeysStart(null);
-            }
             if (settings.accentId != -1 && settings.theme != null) {
                 settings.theme.setCurrentAccentId(settings.accentId);
                 Theme.saveThemeAccents(settings.theme, true, false, true, false);
@@ -3249,6 +3364,20 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             }
         } else {
             next.run();
+        }
+    }
+
+    // updates only Theme.Colorable views
+    private void globallyUpdateColors(ViewGroup parent) {
+        if (parent == null) return;
+        for (int i = 0; i < parent.getChildCount(); ++i) {
+            final View child = parent.getChildAt(i);
+            if (child instanceof Theme.Colorable) {
+                ((Theme.Colorable) child).updateColors();
+            }
+            if (child instanceof ViewGroup) {
+                globallyUpdateColors((ViewGroup) child);
+            }
         }
     }
 
@@ -3340,7 +3469,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             rebuildAllFragmentViews(rebuildLastAfterAnimation, showLastAfterAnimation);
             rebuildAfterAnimation = false;
         } else if (animateThemeAfterAnimation) {
-            ThemeAnimationSettings settings = new ThemeAnimationSettings(animateSetThemeAfterAnimation, animateSetThemeAccentIdAfterAnimation, animateSetThemeNightAfterAnimation, true);
+            ThemeAnimationSettings settings = new ThemeAnimationSettings(animateSetThemeAfterAnimation, animateSetThemeAccentIdAfterAnimation, animateSetThemeNightAfterAnimation, false);
             if (!animateSetThemeAfterAnimationApply) {
                 settings.applyTheme = settings.applyTrulyTheme = animateSetThemeAfterAnimationApply;
             }
@@ -3375,6 +3504,10 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                 currentAnimation.cancel();
                 currentAnimation = null;
             }
+            if (currentSpringAnimation != null) {
+                currentSpringAnimation.cancel();
+                currentSpringAnimation = null;
+            }
             if (onCloseAnimationEndRunnable != null) {
                 onCloseAnimationEnd();
             } else if (onOpenAnimationEndRunnable != null) {
@@ -3388,12 +3521,12 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
     }
 
     @Override
-    public MessageDrawable getMessageDrawableOutStart() {
+    public Theme.MessageDrawable getMessageDrawableOutStart() {
         return messageDrawableOutStart;
     }
 
     @Override
-    public MessageDrawable getMessageDrawableOutMediaStart() {
+    public Theme.MessageDrawable getMessageDrawableOutMediaStart() {
         return messageDrawableOutMediaStart;
     }
 
@@ -3740,4 +3873,152 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
 
         return WindowInsetsCompat.CONSUMED;
     }
+    // --- Spring Animation ---
+    // public static final int BACK_ANIMATION_CLASSIC = 0;
+    public static final int BACK_ANIMATION_SPRING = 1;
+    public static final int BACK_ANIMATION_PREDICTIVE = 2;
+    private static final boolean USE_SPRING_ANIMATION = NaConfig.INSTANCE.getBackAnimationStyle().Int() == BACK_ANIMATION_SPRING;
+    private static final boolean USE_ACTIONBAR_CROSSFADE = USE_SPRING_ANIMATION && NaConfig.INSTANCE.getSpringAnimationCrossfade().Bool();
+    private static final float SPRING_STIFFNESS = 700f;
+    private static final float SPRING_STIFFNESS_PREVIEW = 650f;
+    private static final float SPRING_STIFFNESS_PREVIEW_OUT = 800f;
+    private static final float SPRING_STIFFNESS_PREVIEW_EXPAND = 750f;
+    private static final float SPRING_MULTIPLIER = 1000f;
+    private float swipeProgress;
+    private SpringAnimation currentSpringAnimation;
+    private MenuDrawable menuDrawable;
+
+    private void invalidateActionBars() {
+        BaseFragment foregroundFragment = getLastFragment();
+        if (foregroundFragment != null && foregroundFragment.getActionBar() != null) {
+            foregroundFragment.getActionBar().invalidate();
+        }
+        BaseFragment backgroundFragment = getBackgroundFragment();
+        if (backgroundFragment != null && backgroundFragment.getActionBar() != null) {
+            backgroundFragment.getActionBar().invalidate();
+        }
+    }
+
+    public boolean isActionBarInCrossfade() {
+        if (!USE_ACTIONBAR_CROSSFADE) {
+            return false;
+        }
+        boolean crossfadeNoFragments = SharedConfig.animationsEnabled() && !isInPreviewMode() && (isSwipeInProgress() || isTransitionAnimationInProgress()) && currentAnimation == null;
+        BaseFragment foregroundFragment = getLastFragment();
+        BaseFragment backgroundFragment = getBackgroundFragment();
+        return crossfadeNoFragments &&
+                foregroundFragment != null && foregroundFragment.isActionBarCrossfadeEnabled() &&
+                backgroundFragment != null && backgroundFragment.isActionBarCrossfadeEnabled();
+    }
+
+    @Override
+    public void draw(@NonNull Canvas canvas) {
+        super.draw(canvas);
+
+        if (isActionBarInCrossfade()) {
+            if (containerView == null || containerViewBack == null) {
+                return;
+            }
+
+            BaseFragment foregroundFragment = getLastFragment();
+            BaseFragment backgroundFragment = getBackgroundFragment();
+
+            if (foregroundFragment == null || backgroundFragment == null) {
+                return;
+            }
+
+            ActionBar fgActionBar = foregroundFragment.getActionBar();
+            ActionBar bgActionBar = backgroundFragment.getActionBar();
+
+            if (fgActionBar == null || bgActionBar == null) {
+                return;
+            }
+
+            boolean useBackDrawable = false;
+            boolean backDrawableReverse = false;
+            Float backDrawableForcedProgress = null;
+            BackButtonState bgBackButtonState = backgroundFragment.getBackButtonState();
+            BackButtonState fgBackButtonState = foregroundFragment.getBackButtonState();
+            boolean bgCanDrawMenu = bgBackButtonState == BackButtonState.MENU;
+            boolean fgCanDrawMenu = fgBackButtonState == BackButtonState.MENU;
+            boolean bgCanDrawBack = bgBackButtonState == BackButtonState.BACK;
+            boolean fgCanDrawBack = fgBackButtonState == BackButtonState.BACK ;
+
+            if (!AndroidUtilities.isTablet()) {
+                if (bgCanDrawMenu && fgCanDrawBack) {
+                    useBackDrawable = true;
+                } else if (bgCanDrawBack && fgCanDrawMenu) {
+                    useBackDrawable = true;
+                    backDrawableReverse = true;
+                } else if (bgCanDrawBack && fgCanDrawBack) {
+                    useBackDrawable = true;
+                    backDrawableForcedProgress = 0f;
+                } else if (bgCanDrawMenu && fgCanDrawMenu) {
+                    useBackDrawable = true;
+                    backDrawableForcedProgress = 1f;
+                }
+            }
+
+            AndroidUtilities.rectTmp.set(getPaddingLeft(), getPaddingTop(), getWidth() - getPaddingLeft(), bgActionBar.getY() + getPaddingTop() + bgActionBar.getHeight());
+            canvas.saveLayerAlpha(AndroidUtilities.rectTmp, (int) (swipeProgress * 0xFF), Canvas.ALL_SAVE_FLAG);
+            canvas.translate(getPaddingLeft(), getPaddingTop());
+            bgActionBar.onDrawCrossfadeBackground(canvas);
+            canvas.restore();
+
+            canvas.saveLayerAlpha(AndroidUtilities.rectTmp, (int) ((1 - swipeProgress) * 0xFF), Canvas.ALL_SAVE_FLAG);
+            canvas.translate(getPaddingLeft(), getPaddingTop());
+            fgActionBar.onDrawCrossfadeBackground(canvas);
+            canvas.restore();
+
+            if (useBackDrawable) {
+                AndroidUtilities.rectTmp.set(0, 0, getWidth(), bgActionBar.getY() + bgActionBar.getHeight());
+                float progress = backDrawableForcedProgress != null ? backDrawableForcedProgress : swipeProgress;
+                float bgAlpha = 1f - (bgActionBar.getY() / -(bgActionBar.getHeight() - AndroidUtilities.statusBarHeight));
+                float fgAlpha = 1f - (fgActionBar.getY() / -(fgActionBar.getHeight() - AndroidUtilities.statusBarHeight));
+                canvas.saveLayerAlpha(AndroidUtilities.rectTmp, (int) (AndroidUtilities.lerp(bgAlpha, fgAlpha, 1f - swipeProgress) * 0xFF), Canvas.ALL_SAVE_FLAG);
+                canvas.translate(AndroidUtilities.dp(16 - 0.5f), AndroidUtilities.dp(16) + (fgActionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0));
+                int color = ColorUtils.blendARGB(bgActionBar.getItemsColor(), fgActionBar.getItemsColor(), backDrawableReverse ? swipeProgress : 1f - swipeProgress);
+                menuDrawable.setIconColor(color);
+                menuDrawable.setRotation(backDrawableReverse ? progress : 1f - progress, false);
+                menuDrawable.draw(canvas);
+                canvas.restore();
+            }
+
+            AndroidUtilities.rectTmp.set(getPaddingLeft(), !AndroidUtilities.isTablet() ? AndroidUtilities.statusBarHeight : getPaddingTop(), getWidth() - getPaddingLeft(),  bgActionBar.getY() + getPaddingTop() + bgActionBar.getHeight() - containerViewBack.fragmentPanTranslationOffset);
+            canvas.saveLayerAlpha(AndroidUtilities.rectTmp, (int) (swipeProgress * 0xFF), Canvas.ALL_SAVE_FLAG);
+            canvas.translate(getPaddingLeft(), bgActionBar.getY() + getPaddingTop() - containerViewBack.fragmentPanTranslationOffset);
+            bgActionBar.onDrawCrossfadeContent(canvas, false, useBackDrawable, swipeProgress);
+            canvas.restore();
+
+            AndroidUtilities.rectTmp.set(getPaddingLeft(), !AndroidUtilities.isTablet() ? AndroidUtilities.statusBarHeight : getPaddingTop(), getWidth() - getPaddingLeft(),  fgActionBar.getY() + getPaddingTop() + fgActionBar.getHeight() - containerView.fragmentPanTranslationOffset);
+            canvas.saveLayerAlpha(AndroidUtilities.rectTmp, (int) ((1 - swipeProgress) * 0xFF), Canvas.ALL_SAVE_FLAG);
+            canvas.translate(getPaddingLeft(), fgActionBar.getY() + getPaddingTop() - containerView.fragmentPanTranslationOffset);
+            fgActionBar.onDrawCrossfadeContent(canvas, true, useBackDrawable, swipeProgress);
+            canvas.restore();
+        }
+    }
+
+    private int getTop(int widthOffset, float width) {
+        int top = 0;
+        if (isActionBarInCrossfade()) {
+            BaseFragment backgroundFragment = getBackgroundFragment();
+            BaseFragment foregroundFragment = getLastFragment();
+            ActionBar bgActionBar = backgroundFragment != null ? backgroundFragment.getActionBar() : null;
+            ActionBar fgActionBar = foregroundFragment != null ? foregroundFragment.getActionBar() : null;
+            if (bgActionBar != null && fgActionBar != null) {
+                top += getPaddingTop();
+                top += AndroidUtilities.lerp(bgActionBar.getHeight(), fgActionBar.getHeight(), 1f - widthOffset / width);
+            }
+        }
+        return top;
+    }
+
+    public BaseFragment getBackgroundFragmentIncludeMainTabs() {
+        BaseFragment backgroundFragment = getBackgroundFragment();
+        if (backgroundFragment instanceof MainTabsActivity) {
+            return ((MainTabsActivity) backgroundFragment).getCurrentVisibleFragment();
+        }
+        return backgroundFragment;
+    }
+    // --- Spring Animation ---
 }

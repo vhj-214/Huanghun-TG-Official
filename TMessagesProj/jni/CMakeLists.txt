@@ -189,6 +189,44 @@ set_property(TARGET sqlite PROPERTY INTERFACE_COMPILE_OPTIONS
 set_property(TARGET sqlite PROPERTY INTERFACE_COMPILE_DEFINITIONS
         NULL=0 SOCKLEN_T=socklen_t LOCALE_NOT_USED ANDROID_NDK DISABLE_IMPORTGL AVOID_TABLES ANDROID_TILE_BASED_DECODE HAVE_STRCHRNUL=0 ANDROID_ARMV6_IDCT)
 
+
+# FLAC decoder for the vendored ExoPlayer2 extension (Huanghun media stack)
+add_library(flac STATIC
+        exoplayer/libFLAC/bitmath.c
+        exoplayer/libFLAC/bitreader.c
+        exoplayer/libFLAC/bitwriter.c
+        exoplayer/libFLAC/cpu.c
+        exoplayer/libFLAC/crc.c
+        exoplayer/libFLAC/fixed.c
+        exoplayer/libFLAC/fixed_intrin_sse2.c
+        exoplayer/libFLAC/fixed_intrin_ssse3.c
+        exoplayer/libFLAC/float.c
+        exoplayer/libFLAC/format.c
+        exoplayer/libFLAC/lpc.c
+        exoplayer/libFLAC/lpc_intrin_avx2.c
+        exoplayer/libFLAC/lpc_intrin_sse2.c
+        exoplayer/libFLAC/lpc_intrin_sse41.c
+        exoplayer/libFLAC/lpc_intrin_sse.c
+        exoplayer/libFLAC/md5.c
+        exoplayer/libFLAC/memory.c
+        exoplayer/libFLAC/metadata_iterators.c
+        exoplayer/libFLAC/metadata_object.c
+        exoplayer/libFLAC/stream_decoder.c
+        exoplayer/libFLAC/stream_encoder.c
+        exoplayer/libFLAC/stream_encoder_framing.c
+        exoplayer/libFLAC/stream_encoder_intrin_avx2.c
+        exoplayer/libFLAC/stream_encoder_intrin_sse2.c
+        exoplayer/libFLAC/stream_encoder_intrin_ssse3.c
+        exoplayer/libFLAC/window.c)
+target_compile_options(flac PUBLIC
+        -Oz -finline-functions -fPIC -frtti)
+set_target_properties(flac PROPERTIES
+        ANDROID_ARM_MODE arm)
+target_compile_definitions(flac PUBLIC
+        _REENTRANT PIC U_COMMON_IMPLEMENTATION HAVE_SYS_PARAM_H VERSION="1.3.1" FLAC__NO_MD5 FLAC__INTEGER_ONLY_LIBRARY FLAC__NO_ASM)
+target_include_directories(flac PUBLIC
+        exoplayer/libFLAC/include)
+
 #voip
 include(${CMAKE_HOME_DIRECTORY}/voip/CMakeLists.txt)
 
@@ -206,7 +244,12 @@ add_library(${NATIVE_LIB} SHARED
         gifvideo.cpp
         lottie.cpp
         TgNetWrapper.cpp
+        NativeLoader.cpp
         ffmpeg_jni.cc
+        exoplayer/flac_jni.cc
+        exoplayer/flac_parser.cc
+        exoplayer/opus_jni.cc
+        exoplayer/ffmpeg_jni.cc
         fast-edge.cpp
         genann.c
         secureid_ocr.cpp
@@ -294,6 +337,7 @@ target_link_libraries(${NATIVE_LIB}
         tgcalls_tp
         tgnet
         prisma
+        flac
         tgrust
         wallet_engine_jni
         wallet_engine_cpp

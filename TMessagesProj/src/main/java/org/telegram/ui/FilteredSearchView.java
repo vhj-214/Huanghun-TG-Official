@@ -44,6 +44,7 @@ import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.MessageSearchFilter;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
@@ -56,9 +57,7 @@ import org.telegram.tgnet.TLMethod;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.BaseFragment;
-import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Adapters.FiltersView;
 import org.telegram.ui.Business.QuickRepliesController;
@@ -90,15 +89,20 @@ import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 
+import kotlin.Unit;
+import tw.nekomimi.nekogram.ui.BottomBuilder;
+import tw.nekomimi.nekogram.utils.AlertUtil;
+import tw.nekomimi.nekogram.utils.ProxyUtil;
+
 @SuppressLint("ViewConstructor")
-public class FilteredSearchView extends FrameLayout implements Theme.Colorable, NotificationCenter.NotificationCenterDelegate, FactorAnimator.Target {
+public class FilteredSearchView extends FrameLayout implements NotificationCenter.NotificationCenterDelegate, FactorAnimator.Target {
     private static final int ANIMATOR_ID_FLOATING_DATE_VISIBLE = 0;
     private final BoolAnimator animatorFloatingDataVisible = new BoolAnimator(ANIMATOR_ID_FLOATING_DATE_VISIBLE, this, CubicBezierInterpolator.EASE_OUT_QUINT, 380);
 
@@ -114,6 +118,20 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
     public SparseArray<MessageObject> messagesById = new SparseArray<>();
     public ArrayList<String> sections = new ArrayList<>();
     public HashMap<String, ArrayList<MessageObject>> sectionArrays = new HashMap<>();
+
+    // Keep server order and the raw cursor independent of the visible results.
+    private final ArrayList<MessageObject> rawMessages = new ArrayList<>();
+    private final HashSet<MessageHashId> rawMessageIds = new HashSet<>();
+    private MessageObject lastRawMessage;
+    private int rawMessagesLoaded;
+    private boolean messageSearchOptionsEnabled;
+    private boolean deduplicateMessageSearch = true;
+    private boolean exactMessageSearch;
+    private boolean messageSearchAutoLoadBlocked;
+    private int messageSearchPageTarget = 20;
+    private boolean loadingMoreFilteredMessages;
+    private int searchRequestToken;
+    private int searchRequestAccount;
 
     private int columnsCount = 3;
     private int nextSearchRate;
@@ -159,9 +177,7 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
         @Override
         public void run() {
             if (isLoading) {
-                messages.clear();
-                sections.clear();
-                sectionArrays.clear();
+                clearSearchResults();
                 if (adapter != null) {
                     adapter.notifyDataSetChanged();
                 }
@@ -293,7 +309,7 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
         super(fragment.getParentActivity());
         parentFragment = fragment;
         Context context = parentActivity = fragment.getParentActivity();
-        ThemeBind.backgroundColor(this, Theme.key_windowBackgroundWhite);
+        setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
         recyclerListView = new RecyclerListView(context) {
 
             @Override
@@ -398,7 +414,7 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
                 int lastVisibleItem = layoutManager.findLastVisibleItemPosition();
                 int visibleItemCount = Math.abs(lastVisibleItem - firstVisibleItem) + 1;
                 int totalItemCount = recyclerView.getAdapter().getItemCount();
-                if (!isLoading && visibleItemCount > 0 && lastVisibleItem >= totalItemCount - 10 && !endReached) {
+                if (!isLoading && visibleItemCount > 0 && lastVisibleItem >= totalItemCount - 10 && !endReached && !(isMessageSearchFilteringEnabled() && messageSearchAutoLoadBlocked)) {
                     AndroidUtilities.runOnUIThread(() -> {
                         search(currentSearchDialogId, currentSearchCommunityId, currentSearchMinDate, currentSearchMaxDate, currentSearchFilter, currentIncludeFolder, lastMessagesSearchString, false);
                     });
@@ -570,12 +586,95 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
         return fromName == null ? "" : fromName;
     }
 
+    public void setMessageSearchOptions(boolean deduplicate, boolean exact) {
+        if (messageSearchOptionsEnabled && deduplicateMessageSearch == deduplicate && exactMessageSearch == exact) {
+            return;
+        }
+        messageSearchOptionsEnabled = true;
+        deduplicateMessageSearch = deduplicate;
+        exactMessageSearch = exact;
+        messageSearchPageTarget = 20;
+        if (isMessageSearchFilteringEnabled()) {
+            rebuildMessageSearchResults();
+            if (messages.isEmpty()) {
+                emptyView.title.setText(LocaleController.getString(R.string.SearchEmptyViewTitle2));
+                emptyView.subtitle.setVisibility(View.GONE);
+            }
+            emptyView.showProgress(isLoading);
+            if (adapter != null) {
+                adapter.notifyDataSetChanged();
+            }
+            loadMoreFilteredMessages();
+        }
+    }
+
+    private boolean isMessageSearchFilteringEnabled() {
+        return messageSearchOptionsEnabled && currentSearchFilter == null;
+    }
+
+    private void clearSearchResults() {
+        rawMessages.clear();
+        rawMessageIds.clear();
+        lastRawMessage = null;
+        rawMessagesLoaded = 0;
+        nextSearchRate = 0;
+        currentDataQuery = null;
+        endReached = false;
+        messageSearchAutoLoadBlocked = false;
+        messageSearchPageTarget = 20;
+        messages.clear();
+        messagesById.clear();
+        sections.clear();
+        sectionArrays.clear();
+    }
+
+    private void rebuildMessageSearchResults() {
+        messages.clear();
+        messagesById.clear();
+        sections.clear();
+        sectionArrays.clear();
+        MessageSearchFilter filter = isMessageSearchFilteringEnabled() ? new MessageSearchFilter(deduplicateMessageSearch, exactMessageSearch) : null;
+        for (int i = 0; i < rawMessages.size(); i++) {
+            MessageObject messageObject = rawMessages.get(i);
+            if (filter != null && !filter.accept(messageObject.getDialogId(), MessageObject.getPeerId(messageObject.messageOwner.from_id), messageObject.getId(), messageObject.messageOwner.message, currentSearchString)) {
+                continue;
+            }
+            ArrayList<MessageObject> messageObjectsByDate = sectionArrays.get(messageObject.monthKey);
+            if (messageObjectsByDate == null) {
+                messageObjectsByDate = new ArrayList<>();
+                sectionArrays.put(messageObject.monthKey, messageObjectsByDate);
+                sections.add(messageObject.monthKey);
+            }
+            messageObjectsByDate.add(messageObject);
+            messages.add(messageObject);
+            messagesById.put(messageObject.getId(), messageObject);
+        }
+    }
+
+    private void loadMoreFilteredMessages() {
+        if (!isMessageSearchFilteringEnabled() || isLoading || endReached || messageSearchAutoLoadBlocked || messages.size() >= messageSearchPageTarget || currentDataQuery == null || !currentDataQuery.equals(currentSearchString)) {
+            return;
+        }
+        if (messages.isEmpty()) {
+            emptyView.showProgress(true);
+        }
+        loadingMoreFilteredMessages = true;
+        try {
+            search(currentSearchDialogId, currentSearchCommunityId, currentSearchMinDate, currentSearchMaxDate, currentSearchFilter, currentIncludeFolder, currentSearchString, false);
+        } finally {
+            loadingMoreFilteredMessages = false;
+        }
+    }
+
     public void search(long dialogId, long communityId, long minDate, long maxDate, FiltersView.MediaFilterData currentSearchFilter, boolean includeFolder, String query, boolean clearOldResults) {
         if (query == null) query = "";
         final String finalQuery = query;
         String currentSearchFilterQueryString = String.format(Locale.ENGLISH, "%d%d%d%d%d%s%s", dialogId, communityId, minDate, maxDate, currentSearchFilter == null ? -1 : currentSearchFilter.filterType, query, includeFolder);
         boolean filterAndQueryIsSame = lastSearchFilterQueryString != null && lastSearchFilterQueryString.equals(currentSearchFilterQueryString);
         boolean forceClear = !filterAndQueryIsSame && clearOldResults;
+        if (filterAndQueryIsSame && (clearOldResults || isLoading || endReached)) {
+            return;
+        }
         this.currentSearchFilter = currentSearchFilter;
         this.currentSearchDialogId = dialogId;
         this.currentSearchCommunityId = communityId;
@@ -583,17 +682,19 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
         this.currentSearchMaxDate = maxDate;
         this.currentSearchString = query;
         this.currentIncludeFolder = includeFolder;
+        if (filterAndQueryIsSame && isMessageSearchFilteringEnabled() && !loadingMoreFilteredMessages && messages.size() >= messageSearchPageTarget) {
+            messageSearchPageTarget = messages.size() + 20;
+        }
         if (searchRunnable != null) {
             AndroidUtilities.cancelRunOnUIThread(searchRunnable);
         }
-        AndroidUtilities.cancelRunOnUIThread(clearCurrentResultsRunnable);
-        if (filterAndQueryIsSame && clearOldResults) {
-            return;
+        if (searchRequestToken != 0) {
+            ConnectionsManager.getInstance(searchRequestAccount).cancelRequest(searchRequestToken, true);
+            searchRequestToken = 0;
         }
-        if (forceClear || currentSearchFilter == null && communityId == 0 && dialogId == 0 && minDate == 0 && maxDate == 0) {
-            messages.clear();
-            sections.clear();
-            sectionArrays.clear();
+        AndroidUtilities.cancelRunOnUIThread(clearCurrentResultsRunnable);
+        if (forceClear || !isMessageSearchFilteringEnabled() && currentSearchFilter == null && communityId == 0 && dialogId == 0 && minDate == 0 && maxDate == 0) {
+            clearSearchResults();
             isLoading = true;
             emptyView.setVisibility(View.VISIBLE);
             if (adapter != null) {
@@ -613,6 +714,7 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
             return;
         }
         isLoading = true;
+        messageSearchAutoLoadBlocked = false;
         if (adapter != null) {
             adapter.notifyDataSetChanged();
         }
@@ -632,8 +734,16 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
         requestIndex++;
         final int requestId = requestIndex;
         int currentAccount = UserConfig.selectedAccount;
+        final MessageObject paginationMessage = filterAndQueryIsSame && finalQuery.equals(lastMessagesSearchString) ? (isMessageSearchFilteringEnabled() ? lastRawMessage : messages.isEmpty() ? null : messages.get(messages.size() - 1)) : null;
+        final int previousSearchRate = nextSearchRate;
+        // Track the pending query too, so A -> B -> A during debounce cancels B.
+        lastSearchFilterQueryString = currentSearchFilterQueryString;
 
         AndroidUtilities.runOnUIThread(searchRunnable = () -> {
+            if (requestId != requestIndex) {
+                return;
+            }
+            searchRunnable = null;
             TLMethod<TLRPC.messages_Messages> request;
 
             ArrayList<Object> resultArray = null;
@@ -649,9 +759,8 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
                 if (maxDate > 0) {
                     req.max_date = (int) (maxDate / 1000);
                 }
-                if (filterAndQueryIsSame && finalQuery.equals(lastMessagesSearchString) && !messages.isEmpty()) {
-                    MessageObject lastMessage = messages.get(messages.size() - 1);
-                    req.offset_id = lastMessage.getId();
+                if (paginationMessage != null) {
+                    req.offset_id = paginationMessage.getId();
                 } else {
                     req.offset_id = 0;
                 }
@@ -675,11 +784,10 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
                 if (maxDate > 0) {
                     req.max_date = (int) (maxDate / 1000);
                 }
-                if (filterAndQueryIsSame && finalQuery.equals(lastMessagesSearchString) && !messages.isEmpty()) {
-                    MessageObject lastMessage = messages.get(messages.size() - 1);
-                    req.offset_id = lastMessage.getId();
-                    req.offset_rate = nextSearchRate;
-                    long id = MessageObject.getPeerId(lastMessage.messageOwner.peer_id);
+                if (paginationMessage != null) {
+                    req.offset_id = paginationMessage.getId();
+                    req.offset_rate = previousSearchRate;
+                    long id = MessageObject.getPeerId(paginationMessage.messageOwner.peer_id);
                     req.offset_peer = MessagesController.getInstance(currentAccount).getInputPeer(id);
                 } else {
                     req.offset_rate = 0;
@@ -692,14 +800,14 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
             }
 
             lastMessagesSearchString = finalQuery;
-            lastSearchFilterQueryString = currentSearchFilterQueryString;
 
             ArrayList<Object> finalResultArray = resultArray;
             final ArrayList<FiltersView.DateData> dateData = new ArrayList<>();
             FiltersView.fillTipDates(lastMessagesSearchString, dateData);
-            ConnectionsManager.getInstance(currentAccount).sendRequestTyped(request, (response, error) -> {
+            searchRequestAccount = currentAccount;
+            searchRequestToken = ConnectionsManager.getInstance(currentAccount).sendRequestTyped(request, (response, error) -> {
                 ArrayList<MessageObject> messageObjects = new ArrayList<>();
-                if (error == null) {
+                if (error == null && response != null) {
                     TLRPC.messages_Messages res = response;
                     int n = res.messages.size();
                     for (int i = 0; i < n; i++) {
@@ -713,51 +821,57 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
                     if (requestId != requestIndex) {
                         return;
                     }
+                    searchRequestToken = 0;
                     isLoading = false;
-                    if (error != null) {
+                    if (error != null || response == null) {
+                        messageSearchAutoLoadBlocked = true;
                         emptyView.title.setText(LocaleController.getString(R.string.SearchEmptyViewTitle2));
                         emptyView.subtitle.setVisibility(View.VISIBLE);
                         emptyView.subtitle.setText(LocaleController.getString(R.string.SearchEmptyViewFilteredSubtitle2));
                         emptyView.showProgress(false, true);
+                        if (adapter != null) {
+                            adapter.notifyDataSetChanged();
+                        }
                         return;
                     }
 
                     emptyView.showProgress(false);
 
                     TLRPC.messages_Messages res = response;
-                    nextSearchRate = res.next_rate;
                     MessagesStorage.getInstance(currentAccount).putUsersAndChats(res.users, res.chats, true, true);
                     MessagesController.getInstance(currentAccount).putUsers(res.users, false);
                     MessagesController.getInstance(currentAccount).putChats(res.chats, false);
                     if (!filterAndQueryIsSame) {
-                        messages.clear();
-                        messagesById.clear();
-                        sections.clear();
-                        sectionArrays.clear();
+                        clearSearchResults();
                     }
+                    nextSearchRate = res.next_rate;
                     totalCount = res.count;
                     currentDataQuery = finalQuery;
                     int n = messageObjects.size();
+                    int addedCount = 0;
                     for (int i = 0; i < n; i++) {
                         MessageObject messageObject = messageObjects.get(i);
-                        ArrayList<MessageObject> messageObjectsByDate = sectionArrays.get(messageObject.monthKey);
-                        if (messageObjectsByDate == null) {
-                            messageObjectsByDate = new ArrayList<>();
-                            sectionArrays.put(messageObject.monthKey, messageObjectsByDate);
-                            sections.add(messageObject.monthKey);
+                        boolean newMessage = rawMessageIds.add(new MessageHashId(messageObject.getId(), messageObject.getDialogId()));
+                        if (isMessageSearchFilteringEnabled() && !newMessage) {
+                            continue;
                         }
-                        messageObjectsByDate.add(messageObject);
-                        messages.add(messageObject);
-                        messagesById.put(messageObject.getId(), messageObject);
+                        rawMessages.add(messageObject);
+                        addedCount++;
 
                         if (PhotoViewer.getInstance().isVisible()) {
                             PhotoViewer.getInstance().addPhoto(messageObject, photoViewerClassGuid);
                         }
                     }
-                    if (messages.size() > totalCount) {
-                        totalCount = messages.size();
+                    rawMessagesLoaded += addedCount;
+                    if (n > 0) {
+                        lastRawMessage = messageObjects.get(n - 1);
                     }
-                    endReached = messages.size() >= totalCount;
+                    rebuildMessageSearchResults();
+                    if (rawMessagesLoaded > totalCount) {
+                        totalCount = rawMessagesLoaded;
+                    }
+                    boolean cursorUnchanged = paginationMessage != null && lastRawMessage != null && paginationMessage.getId() == lastRawMessage.getId() && paginationMessage.getDialogId() == lastRawMessage.getDialogId() && (dialogId != 0 && communityId == 0 || previousSearchRate == nextSearchRate);
+                    endReached = rawMessagesLoaded >= totalCount || isMessageSearchFilteringEnabled() && (n == 0 || addedCount == 0 || cursorUnchanged);
 
                     if (messages.isEmpty()) {
                         if (currentSearchFilter != null) {
@@ -915,9 +1029,10 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
                         });
                     }
                     adapter.notifyDataSetChanged();
+                    loadMoreFilteredMessages();
                 });
             });
-        }, (filterAndQueryIsSame && !messages.isEmpty()) ? 0 : 350);
+        }, (filterAndQueryIsSame && paginationMessage != null) ? 0 : 350);
 
         if (currentSearchFilter == null) {
             loadingView.setViewType(FlickerLoadingView.DIALOG_TYPE);
@@ -966,6 +1081,29 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
     }
 
     public void messagesDeleted(long channelId, ArrayList<Integer> markAsDeletedMessages) {
+        if (isMessageSearchFilteringEnabled()) {
+            boolean changed = false;
+            for (int j = rawMessages.size() - 1; j >= 0; j--) {
+                MessageObject messageObject = rawMessages.get(j);
+                long dialogId = messageObject.getDialogId();
+                long currentChannelId = dialogId < 0 && ChatObject.isChannel(-dialogId, UserConfig.selectedAccount) ? -dialogId : 0;
+                if (currentChannelId == channelId && markAsDeletedMessages.contains(messageObject.getId())) {
+                    rawMessages.remove(j);
+                    rawMessagesLoaded--;
+                    totalCount--;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                // Retain the raw cursor/IDs, including deleted IDs, so pagination cannot resurrect them.
+                rebuildMessageSearchResults();
+                if (adapter != null) {
+                    adapter.notifyDataSetChanged();
+                }
+                loadMoreFilteredMessages();
+            }
+            return;
+        }
         boolean changed = false;
         for (int j = 0; j < messages.size(); j++) {
             MessageObject messageObject = messages.get(j);
@@ -977,6 +1115,8 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
                         changed = true;
                         messages.remove(j);
                         messagesById.remove(messageObject.getId());
+                        rawMessages.remove(messageObject);
+                        rawMessagesLoaded--;
 
                         ArrayList<MessageObject> section = sectionArrays.get(messageObject.monthKey);
                         section.remove(messageObject);
@@ -1219,21 +1359,29 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
             @Override
             public void onLinkPress(String urlFinal, boolean longPress) {
                 if (longPress) {
-                    BottomSheet.Builder builder = new BottomSheet.Builder(parentActivity);
-                    builder.setTitle(urlFinal);
-                    builder.setItems(new CharSequence[]{LocaleController.getString(R.string.Open), LocaleController.getString(R.string.Copy)}, (dialog, which) -> {
-                        if (which == 0) {
-                            openUrl(urlFinal);
-                        } else if (which == 1) {
-                            String url = urlFinal;
-                            if (url.startsWith("mailto:")) {
-                                url = url.substring(7);
-                            } else if (url.startsWith("tel:")) {
-                                url = url.substring(4);
-                            }
-                            AndroidUtilities.addToClipboard(url);
-                        }
-                    });
+                    BottomBuilder builder = new BottomBuilder(parentActivity);
+                    builder.addTitle(urlFinal);
+                    builder.addItems(
+                            new String[]{LocaleController.getString(R.string.Open), LocaleController.getString(R.string.Copy), LocaleController.getString(R.string.ShareQRCode)},
+                            new int[]{R.drawable.msg_openin, R.drawable.msg_copy, R.drawable.msg_qrcode}, (which, text, __) -> {
+                                if (which == 0 || which == 2) {
+                                    if (which == 0) {
+                                        openUrl(urlFinal);
+                                    } else {
+                                        ProxyUtil.showQrDialog(parentActivity, urlFinal);
+                                    }
+                                } else if (which == 1) {
+                                    String url1 = urlFinal;
+                                    if (url1.startsWith("mailto:")) {
+                                        url1 = url1.substring(7);
+                                    } else if (url1.startsWith("tel:")) {
+                                        url1 = url1.substring(4);
+                                    }
+                                    AndroidUtilities.addToClipboard(url1);
+                                    AlertUtil.showToast(LocaleController.getString( R.string.LinkCopied));
+                                }
+                                return Unit.INSTANCE;
+                            });
                     parentFragment.showDialog(builder.create());
                 } else {
                     openUrl(urlFinal);
@@ -1590,7 +1738,7 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        NotificationCenter.getInstance(lastAccount = UserConfig.selectedAccount).addWeakObserver(this, NotificationCenter.emojiLoaded);
+        NotificationCenter.getInstance(lastAccount = UserConfig.selectedAccount).addObserver(this, NotificationCenter.emojiLoaded);
     }
 
     @Override
@@ -1820,7 +1968,7 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
         this.chatPreviewDelegate = chatPreviewDelegate;
     }
 
-    private static class FloatingDateView extends View implements Theme.Colorable {
+    private static class FloatingDateView extends View {
         private final AnimatedTextView.AnimatedTextDrawable mDrawable;
         private BlurredBackgroundDrawable bgDrawable;
         private String text;
@@ -1876,106 +2024,98 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
             return super.verifyDrawable(who) || who == mDrawable;
         }
 
-        @Override
         public void updateColors() {
             if (bgDrawable != null) {
                 bgDrawable.updateColors();
-                invalidate();
             }
         }
     }
 
     public ArrayList<ThemeDescription> getThemeDescriptions() {
-        ThemeDescription.ThemeDescriptionDelegate cellDelegate = this::cellDelegateThemeColors;
+        ThemeDescription.ThemeDescriptionDelegate cellDelegate = () -> {
+            if (floatingDateView != null) {
+                floatingDateView.updateColors();
+            }
+        };
 
         ArrayList<ThemeDescription> arrayList = new ArrayList<>();
+        arrayList.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_windowBackgroundWhite));
 
+        arrayList.add(new ThemeDescription(this, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
         arrayList.add(new ThemeDescription(this, 0, null, null, null, null, Theme.key_dialogBackground));
         arrayList.add(new ThemeDescription(this, 0, null, null, null, null, Theme.key_windowBackgroundGray));
 
+        arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{SharedDocumentCell.class}, new String[]{"nameTextView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{SharedDocumentCell.class}, new String[]{"dateTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText3));
+        arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_PROGRESSBAR, new Class[]{SharedDocumentCell.class}, new String[]{"progressView"}, null, null, null, Theme.key_sharedMedia_startStopLoadIcon));
+        arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_IMAGECOLOR, new Class[]{SharedDocumentCell.class}, new String[]{"statusImageView"}, null, null, null, Theme.key_sharedMedia_startStopLoadIcon));
         arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_CHECKBOX, new Class[]{SharedDocumentCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkbox));
         arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_CHECKBOXCHECK, new Class[]{SharedDocumentCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkboxCheck));
         arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_IMAGECOLOR, new Class[]{SharedDocumentCell.class}, new String[]{"thumbImageView"}, null, null, null, Theme.key_files_folderIcon));
+        arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{SharedDocumentCell.class}, new String[]{"extTextView"}, null, null, null, Theme.key_files_iconText));
 
         arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{LoadingCell.class}, new String[]{"progressBar"}, null, null, null, Theme.key_progressCircle));
 
         arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_CHECKBOX, new Class[]{SharedAudioCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkbox));
         arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_CHECKBOXCHECK, new Class[]{SharedAudioCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkboxCheck));
+        arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{SharedAudioCell.class}, Theme.chat_contextResult_titleTextPaint, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{SharedAudioCell.class}, Theme.chat_contextResult_descriptionTextPaint, null, null, Theme.key_windowBackgroundWhiteGrayText2));
 
         arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_CHECKBOX, new Class[]{SharedLinkCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkbox));
         arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_CHECKBOXCHECK, new Class[]{SharedLinkCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkboxCheck));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{SharedLinkCell.class}, new String[]{"titleTextPaint"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{SharedLinkCell.class}, null, null, null, Theme.key_windowBackgroundWhiteLinkText));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{SharedLinkCell.class}, Theme.linkSelectionPaint, null, null, Theme.key_windowBackgroundWhiteLinkSelection));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{SharedLinkCell.class}, new String[]{"letterDrawable"}, null, null, null, Theme.key_sharedMedia_linkPlaceholderText));
+        arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{SharedLinkCell.class}, new String[]{"letterDrawable"}, null, null, null, Theme.key_sharedMedia_linkPlaceholder));
 
+        arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR | ThemeDescription.FLAG_SECTIONS, new Class[]{SharedMediaSectionCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
+        arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_SECTIONS, new Class[]{SharedMediaSectionCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{SharedMediaSectionCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
 
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class, ProfileSearchCell.class}, null, Theme.avatarDrawables, null, Theme.key_avatar_text));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, Theme.dialogs_countPaint, null, null, Theme.key_chats_unreadCounter));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, Theme.dialogs_countGrayPaint, null, null, Theme.key_chats_unreadCounterMuted));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, Theme.dialogs_countTextPaint, null, null, Theme.key_chats_unreadCounterText));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class, ProfileSearchCell.class}, null, new Drawable[]{Theme.dialogs_lockDrawable}, null, Theme.key_chats_secretIcon));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class, ProfileSearchCell.class}, null, new Drawable[]{Theme.dialogs_scamDrawable, Theme.dialogs_fakeDrawable}, null, Theme.key_chats_draft));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, null, new Drawable[]{Theme.dialogs_pinnedDrawable, Theme.dialogs_pinnedDrawable2, Theme.dialogs_reorderDrawable}, null, Theme.key_chats_pinnedIcon));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class, ProfileSearchCell.class}, null, new Paint[]{Theme.dialogs_namePaint[0], Theme.dialogs_namePaint[1], Theme.dialogs_searchNamePaint}, null, null, Theme.key_chats_name));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class, ProfileSearchCell.class}, null, new Paint[]{Theme.dialogs_nameEncryptedPaint[0], Theme.dialogs_nameEncryptedPaint[1], Theme.dialogs_searchNameEncryptedPaint}, null, null, Theme.key_chats_secretName));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, Theme.dialogs_messagePaint[1], null, null, Theme.key_chats_message_threeLines));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, Theme.dialogs_messagePaint[0], null, null, Theme.key_chats_message));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, Theme.dialogs_messageNamePaint, null, null, Theme.key_chats_nameMessage_threeLines));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, null, null, null, Theme.key_chats_draft));
 
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, null, Theme.dialogs_messagePrintingPaint, null, null, Theme.key_chats_actionMessage));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, Theme.dialogs_timePaint, null, null, Theme.key_chats_date));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, Theme.dialogs_pinnedPaint, null, null, Theme.key_chats_pinnedOverlay));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, Theme.dialogs_tabletSeletedPaint, null, null, Theme.key_chats_tabletSelectedOverlay));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, null, new Drawable[]{Theme.dialogs_checkDrawable}, null, Theme.key_chats_sentCheck));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, null, new Drawable[]{Theme.dialogs_checkReadDrawable, Theme.dialogs_halfCheckDrawable}, null, Theme.key_chats_sentReadCheck));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, null, new Drawable[]{Theme.dialogs_clockDrawable}, null, Theme.key_chats_sentClock));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, Theme.dialogs_errorPaint, null, null, Theme.key_chats_sentError));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, null, new Drawable[]{Theme.dialogs_errorDrawable}, null, Theme.key_chats_sentErrorIcon));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class, ProfileSearchCell.class}, null, new Drawable[]{Theme.dialogs_verifiedCheckDrawable}, null, Theme.key_chats_verifiedCheck));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class, ProfileSearchCell.class}, null, new Drawable[]{Theme.dialogs_verifiedDrawable}, null, Theme.key_chats_verifiedBackground));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, null, new Drawable[]{Theme.dialogs_muteDrawable}, null, Theme.key_chats_muteIcon));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, null, new Drawable[]{Theme.dialogs_mentionDrawable}, null, Theme.key_chats_mentionIcon));
 
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, null, null, null, Theme.key_chats_archivePinBackground));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, null, null, null, Theme.key_chats_archiveBackground));
 
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, null, null, null, Theme.key_chats_onlineCircle));
+        arrayList.add(new ThemeDescription(recyclerListView, 0, new Class[]{DialogCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
+        arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_CHECKBOX, new Class[]{DialogCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_windowBackgroundWhite));
+        arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_CHECKBOXCHECK, new Class[]{DialogCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkboxCheck));
 
+        arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_SECTIONS, new Class[]{GraySectionCell.class}, new String[]{"textView"}, null, null, null, Theme.key_graySectionText));
+        arrayList.add(new ThemeDescription(recyclerListView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR | ThemeDescription.FLAG_SECTIONS, new Class[]{GraySectionCell.class}, null, null, null, Theme.key_graySection));
 
         arrayList.add(new ThemeDescription(emptyView.title, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
         arrayList.add(new ThemeDescription(emptyView.subtitle, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteGrayText));
 
 
         return arrayList;
-    }
-
-    @Override
-    public void updateColors() {
-        try {
-            cellDelegateThemeColors();
-    
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-    }
-
-    private void cellDelegateThemeColors() {
-        if (floatingDateView != null) {
-            floatingDateView.updateColors();
-        }
-    }
-
-    /** theme editor: colors this view shows (former ThemeDescription keys) */
-    @Override
-    public void addColorKeys(HashSet<Integer> colors) {
-        colors.add(Theme.key_graySection);
-        colors.add(Theme.key_graySectionText);
-        colors.add(Theme.key_checkboxCheck);
-        colors.add(Theme.key_chats_onlineCircle);
-        colors.add(Theme.key_chats_archiveBackground);
-        colors.add(Theme.key_chats_archivePinBackground);
-        colors.add(Theme.key_chats_mentionIcon);
-        colors.add(Theme.key_chats_muteIcon);
-        colors.add(Theme.key_chats_verifiedBackground);
-        colors.add(Theme.key_chats_verifiedCheck);
-        colors.add(Theme.key_chats_sentErrorIcon);
-        colors.add(Theme.key_chats_sentError);
-        colors.add(Theme.key_chats_sentClock);
-        colors.add(Theme.key_chats_sentReadCheck);
-        colors.add(Theme.key_chats_sentCheck);
-        colors.add(Theme.key_chats_tabletSelectedOverlay);
-        colors.add(Theme.key_chats_pinnedOverlay);
-        colors.add(Theme.key_chats_date);
-        colors.add(Theme.key_chats_actionMessage);
-        colors.add(Theme.key_chats_draft);
-        colors.add(Theme.key_chats_nameMessage_threeLines);
-        colors.add(Theme.key_chats_message);
-        colors.add(Theme.key_chats_message_threeLines);
-        colors.add(Theme.key_chats_secretName);
-        colors.add(Theme.key_chats_name);
-        colors.add(Theme.key_chats_pinnedIcon);
-        colors.add(Theme.key_chats_secretIcon);
-        colors.add(Theme.key_chats_unreadCounterText);
-        colors.add(Theme.key_chats_unreadCounterMuted);
-        colors.add(Theme.key_chats_unreadCounter);
-        colors.add(Theme.key_avatar_text);
-        colors.add(Theme.key_windowBackgroundWhiteBlackText);
-        colors.add(Theme.key_sharedMedia_linkPlaceholder);
-        colors.add(Theme.key_sharedMedia_linkPlaceholderText);
-        colors.add(Theme.key_windowBackgroundWhiteLinkSelection);
-        colors.add(Theme.key_windowBackgroundWhiteLinkText);
-        colors.add(Theme.key_windowBackgroundWhiteGrayText2);
-        colors.add(Theme.key_files_iconText);
-        colors.add(Theme.key_sharedMedia_startStopLoadIcon);
-        colors.add(Theme.key_windowBackgroundWhiteGrayText3);
     }
 }

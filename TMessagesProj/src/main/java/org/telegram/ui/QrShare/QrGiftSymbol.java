@@ -97,7 +97,7 @@ final class QrGiftSymbol {
     private static Bitmap render(File file, int size) {
         RLottieNative lottie = null;
         try {
-            lottie = RLottieNative.createFromFile(file.getAbsolutePath());
+            lottie = RLottieNative.createFromFile(file.getAbsolutePath(), null, size, size, false, null, false, 0);
             if (lottie == null) {
                 return null;
             }

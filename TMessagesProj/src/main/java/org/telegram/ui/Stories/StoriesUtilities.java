@@ -36,7 +36,6 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLoader;
-import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLoader;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.ImageReceiver;
@@ -54,7 +53,6 @@ import org.telegram.tgnet.tl.TL_stories;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AnimatedColor;
 import org.telegram.ui.Components.AnimatedTextView;
 import org.telegram.ui.Components.AvatarDrawable;
@@ -68,6 +66,9 @@ import org.telegram.ui.LaunchActivity;
 
 import java.io.File;
 import java.util.Collections;
+
+import tw.nekomimi.nekogram.NekoConfig;
+import xyz.nextalone.nagram.NaConfig;
 
 public class StoriesUtilities {
 
@@ -98,7 +99,7 @@ public class StoriesUtilities {
 
     public static void drawAvatarWithStory(long dialogId, Canvas canvas, ImageReceiver avatarImage, AvatarStoryParams params) {
         StoriesController storiesController = MessagesController.getInstance(UserConfig.selectedAccount).getStoriesController();
-        boolean hasStories = storiesController.hasStories(dialogId);
+        boolean hasStories = !params.isDrawingMiniUserProfile && storiesController.hasStories(dialogId); // ShowUserAvatarsInChatList
         drawAvatarWithStory(dialogId, canvas, avatarImage, UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId() != dialogId && hasStories, params);
     }
 
@@ -160,6 +161,15 @@ public class StoriesUtilities {
             unreadState = state = getPredictiveUnreadState(storiesController, dialogId);
         }
 
+        // --- ShowUserAvatarsInChatList ---
+        if (params.isDrawingMiniUserProfile) {
+            unreadState = StoriesController.STATE_READ;
+            state = STATE_EMPTY;
+            animated = false;
+            // force disable stories circle when using mini user profile pictures
+        }
+        // --- ShowUserAvatarsInChatList ---
+
         if (params.forceState != 0) {
             unreadState = state = params.forceState;
         }
@@ -191,7 +201,7 @@ public class StoriesUtilities {
             params.inc = false;
         }
         params.showProgress = showProgress;
-        if (params.currentState == STATE_EMPTY && params.progressToSate == 1f) {
+        if (NaConfig.INSTANCE.getDisableStories().Bool() || params.currentState == STATE_EMPTY && params.progressToSate == 1f) {
             avatarImage.setImageCoords(params.originalAvatarRect);
             canvas.save();
             canvas.scale(scale, scale, params.originalAvatarRect.centerX(), params.originalAvatarRect.centerY());
@@ -828,14 +838,14 @@ public class StoriesUtilities {
             errorGradientTools = new GradientTools();
             errorGradientTools.isDiagonal = true;
             errorGradientTools.isRotate = true;
+            int orange = Theme.getColor(Theme.key_color_orange);
+            final int red = Theme.getColor(Theme.key_text_RedBold);
+            orange = ColorUtils.blendARGB(orange, red, .25f);
+            errorGradientTools.setColors(orange, red);
             errorGradientTools.paint.setStrokeWidth(AndroidUtilities.dpf2(2f));
             errorGradientTools.paint.setStyle(Paint.Style.STROKE);
             errorGradientTools.paint.setStrokeCap(Paint.Cap.ROUND);
         }
-        int errorOrange = Theme.getColor(Theme.key_color_orange);
-        final int errorRed = Theme.getColor(Theme.key_text_RedBold);
-        errorOrange = ColorUtils.blendARGB(errorOrange, errorRed, .25f);
-        errorGradientTools.setColors(errorOrange, errorRed);
         errorGradientTools.setBounds(avatarImage.getImageX(), avatarImage.getImageY(), avatarImage.getImageX2(), avatarImage.getImageY2());
         return errorGradientTools.paint;
     }
@@ -845,14 +855,14 @@ public class StoriesUtilities {
             errorGradientTools = new GradientTools();
             errorGradientTools.isDiagonal = true;
             errorGradientTools.isRotate = true;
+            int orange = Theme.getColor(Theme.key_color_orange);
+            final int red = Theme.getColor(Theme.key_text_RedBold);
+            orange = ColorUtils.blendARGB(orange, red, .25f);
+            errorGradientTools.setColors(orange, red);
             errorGradientTools.paint.setStrokeWidth(AndroidUtilities.dpf2(2f));
             errorGradientTools.paint.setStyle(Paint.Style.STROKE);
             errorGradientTools.paint.setStrokeCap(Paint.Cap.ROUND);
         }
-        int errorOrange = Theme.getColor(Theme.key_color_orange);
-        final int errorRed = Theme.getColor(Theme.key_text_RedBold);
-        errorOrange = ColorUtils.blendARGB(errorOrange, errorRed, .25f);
-        errorGradientTools.setColors(errorOrange, errorRed);
         errorGradientTools.setBounds(rect.left, rect.top, rect.right, rect.bottom);
         return errorGradientTools.paint;
     }
@@ -1247,6 +1257,8 @@ public class StoriesUtilities {
 
         public Theme.ResourcesProvider resourcesProvider;
 
+        public boolean isDrawingMiniUserProfile = false;
+
         public AvatarStoryParams(boolean isStoryCell) {
             this(isStoryCell, null);
         }
@@ -1332,7 +1344,7 @@ public class StoriesUtilities {
                         }
                         AndroidUtilities.runOnUIThread(longPressRunnable = () -> {
                             try {
-                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                                if (!NekoConfig.disableVibration.Bool()) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                             } catch (Exception ignored) {}
                             if (buttonBounce != null) {
                                 buttonBounce.setPressed(false);
@@ -1578,15 +1590,8 @@ public class StoriesUtilities {
             setColor(peerColor, animated);
         }
 
-        private boolean colorsFromTheme;
-        private MessagesController.PeerColor currentPeerColor;
-        private int lastThemeGeneration;
-
         public void setColor(MessagesController.PeerColor peerColor, boolean animated) {
-            currentPeerColor = peerColor;
-            lastThemeGeneration = ThemeBind.generation();
             if (peerColor != null) {
-                colorsFromTheme = false;
                 setColors(
                     peerColor.getStoryColor1(Theme.isCurrentThemeDark()),
                     peerColor.getStoryColor2(Theme.isCurrentThemeDark()),
@@ -1598,9 +1603,6 @@ public class StoriesUtilities {
         }
 
         private void resetColors(boolean animated) {
-            colorsFromTheme = true;
-            currentPeerColor = null;
-            lastThemeGeneration = ThemeBind.generation();
             if (isDialogCell) {
                 setColors(Theme.getColor(Theme.key_stories_circle_dialog1), Theme.getColor(Theme.key_stories_circle_dialog2), animated);
             } else {
@@ -1620,41 +1622,7 @@ public class StoriesUtilities {
             }
         }
 
-        // re-reads theme-derived colors after a theme color update (no invalidate, called from draw)
-        private void checkThemeColors() {
-            if (lastThemeGeneration == ThemeBind.generation()) {
-                return;
-            }
-            lastThemeGeneration = ThemeBind.generation();
-            try {
-                int c1, c2;
-                if (colorsFromTheme) {
-                    if (isDialogCell) {
-                        c1 = Theme.getColor(Theme.key_stories_circle_dialog1);
-                        c2 = Theme.getColor(Theme.key_stories_circle_dialog2);
-                    } else {
-                        c1 = Theme.getColor(Theme.key_stories_circle1);
-                        c2 = Theme.getColor(Theme.key_stories_circle2);
-                    }
-                } else if (currentPeerColor != null) {
-                    c1 = currentPeerColor.getStoryColor1(Theme.isCurrentThemeDark());
-                    c2 = currentPeerColor.getStoryColor2(Theme.isCurrentThemeDark());
-                } else {
-                    return;
-                }
-                if (c1 != color1 || c2 != color2) {
-                    color1 = c1;
-                    color2 = c2;
-                    animatedColor1.set(c1, true);
-                    animatedColor2.set(c2, true);
-                }
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-        }
-
         public Paint getPaint(RectF bounds) {
-            checkThemeColors();
             tools.setColors(animatedColor1.set(color1), animatedColor2.set(color2));
             tools.setBounds(bounds.left, bounds.top, bounds.right, bounds.bottom);
             return tools.paint;

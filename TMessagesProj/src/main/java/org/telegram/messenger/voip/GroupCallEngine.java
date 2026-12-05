@@ -32,7 +32,7 @@ public final class GroupCallEngine {
         if (!TextUtils.isEmpty(override)) {
             return override;
         }
-        return MessagesController.getInstance(account).config.groupCallEngine.get();
+        return "reference"; // AppGlobalConfig key not ported to the Huanghun config
     }
 
     public static String getDebugOverride() {

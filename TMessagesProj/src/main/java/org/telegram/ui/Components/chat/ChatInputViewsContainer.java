@@ -17,14 +17,13 @@ import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 
-import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.blur3.BlurredBackgroundWithFadeDrawable;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.inset.InAppKeyboardInsetView;
 import org.telegram.ui.Components.inset.WindowInsetsProvider;
 
-public class ChatInputViewsContainer extends FrameLayout implements Theme.Colorable {
+public class ChatInputViewsContainer extends FrameLayout {
     public static final int INPUT_BUBBLE_RADIUS = 22;
     public static final int INPUT_KEYBOARD_RADIUS = 29;
 
@@ -75,17 +74,11 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
 
 
     public boolean drawInputBackground = true;
-
-    /** [DICTATION] draws the listening / enhancing glow right above the input island's glass. */
-    public interface IslandDrawer {
-        void draw(Canvas canvas, Rect island);
-    }
-
-    public IslandDrawer dictationDrawer; // [DICTATION]
-    public IslandDrawer voiceRimDrawer; // [VOICE-RIM-WAVES] Night: the recording's light pulses along the island's rim
-    public IslandDrawer aiGlowDrawer; // [AI-ALWAYS] subtle Night glint around the island while the AI rewrite runs
     public BlurredBackgroundDrawable blurredBackgroundDrawable;
     private BlurredBackgroundDrawable underKeyboardBackgroundDrawable;
+    // 外壳基础透明度与显示动画透明度分离，避免液态玻璃在动画结束后重新变成实体白色。
+    private int inputBubbleBaseAlpha = 255;
+    private int underKeyboardBaseAlpha = 255;
     public void setInputIslandBubbleDrawable(BlurredBackgroundDrawable drawable) {
         blurredBackgroundDrawable = drawable;
         blurredBackgroundDrawable.setPadding(dp(7));
@@ -98,17 +91,26 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
         underKeyboardBackgroundDrawable.setRadius(dp(INPUT_KEYBOARD_RADIUS), dp(INPUT_KEYBOARD_RADIUS), 0, 0);
         underKeyboardBackgroundDrawable.setThickness(dp(32));
         underKeyboardBackgroundDrawable.setIntensity(0.4f);
+        underKeyboardBackgroundDrawable.setAlpha(underKeyboardBaseAlpha);
     }
 
-    /** also called on every theme update (Theme.Colorable) */
-    @Override
-    public void updateColors() {
-        if (blurredBackgroundDrawable != null) {
-            blurredBackgroundDrawable.updateColors();
-        }
+    /** 为聊天输入外壳设置固定玻璃透明度；现有显示/隐藏动画仍由 setInputBubbleAlpha 控制。 */
+    public void setInputBubbleBaseAlpha(int alpha) {
+        inputBubbleBaseAlpha = Math.max(0, Math.min(255, alpha));
+        setInputBubbleAlpha(255);
+    }
+
+    /** 为应用内键盘承接面板设置与输入岛一致的玻璃透明度。 */
+    public void setUnderKeyboardBaseAlpha(int alpha) {
+        underKeyboardBaseAlpha = Math.max(0, Math.min(255, alpha));
         if (underKeyboardBackgroundDrawable != null) {
-            underKeyboardBackgroundDrawable.updateColors();
+            underKeyboardBackgroundDrawable.setAlpha(underKeyboardBaseAlpha);
         }
+    }
+
+    public void updateColors() {
+        blurredBackgroundDrawable.updateColors();
+        underKeyboardBackgroundDrawable.updateColors();
         invalidate();
     }
 
@@ -287,15 +289,6 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
         blurredBackgroundDrawable.setBounds(tmpRect);
         if (drawInputBackground)
             blurredBackgroundDrawable.draw(canvas);
-        if (dictationDrawer != null && drawInputBackground) { // [DICTATION] glow above the island's glass, under its content
-            dictationDrawer.draw(canvas, blurredBackgroundDrawable.getPaddedBounds());
-        }
-        if (voiceRimDrawer != null && drawInputBackground) { // [VOICE-RIM-WAVES] the same slot: above the glass, under the content
-            voiceRimDrawer.draw(canvas, blurredBackgroundDrawable.getPaddedBounds());
-        }
-        if (aiGlowDrawer != null && drawInputBackground) { // [AI-ALWAYS]
-            aiGlowDrawer.draw(canvas, blurredBackgroundDrawable.getPaddedBounds());
-        }
 
         if (needDrawInAppKeyboard) {
             underKeyboardBackgroundDrawable.draw(canvas);
@@ -344,26 +337,11 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
         invalidate();
     }
 
-    private int inputBubbleBaseAlpha = 255;
-    private float inputBubbleExtraAlpha = 1f;
-
-    /** Extra multiplier for the input island (New Voice preview splits it into separate islands). */
-    public void setInputBubbleExtraAlpha(float extraAlpha) {
-        if (inputBubbleExtraAlpha != extraAlpha) {
-            inputBubbleExtraAlpha = extraAlpha;
-            if (blurredBackgroundDrawable != null) {
-                blurredBackgroundDrawable.setAlpha((int) (inputBubbleBaseAlpha * inputBubbleExtraAlpha));
-            }
-            invalidate();
-        }
-    }
-
     public void setInputBubbleAlpha(int alpha) {
-        inputBubbleBaseAlpha = alpha;
         if (blurredBackgroundDrawable != null) {
-            blurredBackgroundDrawable.setAlpha((int) (alpha * inputBubbleExtraAlpha));
+            final int animatedAlpha = Math.max(0, Math.min(255, alpha));
+            blurredBackgroundDrawable.setAlpha(Math.round(inputBubbleBaseAlpha * animatedAlpha / 255f));
         }
-
     }
 
     private void checkDrawableBounds() {
@@ -392,7 +370,8 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
             final int x = (int) event.getX();
             final int y = (int) event.getY();
 
-            captured = blurredBackgroundDrawable != null && blurredBackgroundDrawable.getAlpha() == 255 && blurredBackgroundDrawable.getBounds().contains(x, y)
+            // 透明度只影响外观，不影响输入岛原有的触摸拦截范围。
+            captured = blurredBackgroundDrawable != null && blurredBackgroundDrawable.getBounds().contains(x, y)
                 || underKeyboardBackgroundDrawable != null && underKeyboardBackgroundDrawable.getBounds().contains(x, y);
 
         }

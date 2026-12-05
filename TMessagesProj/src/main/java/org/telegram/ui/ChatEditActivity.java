@@ -47,7 +47,6 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
@@ -69,13 +68,11 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_bots;
 import org.telegram.tgnet.tl.TL_stories;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
-import org.telegram.ui.ActionBar.SimpleActionBarMenu;
+import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.RadioButtonCell;
@@ -122,9 +119,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 
+import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.helpers.LocalNameHelper;
+import tw.nekomimi.nekogram.utils.AndroidUtil;
+
 public class ChatEditActivity extends BaseFragment implements ImageUpdater.ImageUpdaterDelegate, NotificationCenter.NotificationCenterDelegate {
 
-    private SimpleActionBarDoneButton doneButton;
+    private View doneButton;
 
     private AlertDialog progressDialog;
 
@@ -179,8 +180,6 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
     private TextSettingsCell deleteCell;
     private ShadowSectionCell deleteInfoCell;
 
-    private TextCell welcomeMessagesCell;
-
     private TextCell communityCell;
     private CommunityLinkView2 communityLinkView;
     private TextInfoPrivacyCell communityInfoCell;
@@ -215,7 +214,6 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 
     private boolean forum, canForum;
     private boolean forumTabs;
-    private boolean forumSidebar;
 
     private boolean isChannel;
 
@@ -227,6 +225,10 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
     private boolean donePressed;
 
     private final static int done_button = 1;
+
+    private final static int fake_done_button = 100;
+
+    private int realAdminCount = 0;
 
     private boolean hasUploadedPhoto;
     private final List<AnimatedEmojiDrawable> preloadedReactions = new ArrayList<>();
@@ -301,7 +303,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 hasUploadedPhoto = true;
 
                 if (cameraDrawable == null) {
-                    cameraDrawable = new RLottieDrawable(R.raw.camera_outline, dp(50), dp(50), false, null);
+                    cameraDrawable = new RLottieDrawable(R.raw.camera_outline, "" + R.raw.camera_outline, dp(50), dp(50), false, null);
                 }
                 setAvatarCell.imageView.setTranslationX(-dp(8));
                 setAvatarCell.imageView.setAnimation(cameraDrawable);
@@ -385,30 +387,28 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 //            signMessages = currentChat.signatures;
             forum = currentChat.forum;
             forumTabs = currentChat.forum_tabs;
-            forumSidebar = currentChat.forum_sidebar;
-            canForum = userId == 0 && (forum || Math.max(info == null ? 0 : info.participants_count, currentChat.participants_count) >= getMessagesController().config.forumUpgradeParticipantsMin.get()) && (info == null || info.linked_chat_id == 0);
-            getNotificationCenter().addWeakObserver(this, NotificationCenter.chatInfoDidLoad);
-            getNotificationCenter().addWeakObserver(this, NotificationCenter.chatSwitchedForum);
-            getNotificationCenter().addWeakObserver(this, NotificationCenter.chatAvailableReactionsUpdated);
-            getNotificationCenter().addWeakObserver(this, NotificationCenter.channelConnectedBotsUpdate);
+            canForum = userId == 0 && (forum || Math.max(info == null ? 0 : info.participants_count, currentChat.participants_count) >= getMessagesController().forumUpgradeParticipantsMin) && (info == null || info.linked_chat_id == 0);
+            getNotificationCenter().addObserver(this, NotificationCenter.chatInfoDidLoad);
+            getNotificationCenter().addObserver(this, NotificationCenter.chatSwitchedForum);
+            getNotificationCenter().addObserver(this, NotificationCenter.chatAvailableReactionsUpdated);
+            getNotificationCenter().addObserver(this, NotificationCenter.channelConnectedBotsUpdate);
         } else {
             avatarDrawable.setInfo(5, currentUser.first_name, null);
             isChannel = false;
 //            signMessages = false;
             forum = false;
             forumTabs = false;
-            forumSidebar = false;
             canForum = false;
-            getNotificationCenter().addWeakObserver(this, NotificationCenter.userInfoDidLoad);
+            getNotificationCenter().addObserver(this, NotificationCenter.userInfoDidLoad);
             if (currentUser.bot) {
-                getNotificationCenter().addWeakObserver(this, NotificationCenter.botStarsUpdated);
+                getNotificationCenter().addObserver(this, NotificationCenter.botStarsUpdated);
             }
         }
         imageUpdater.parentFragment = this;
         imageUpdater.setDelegate(this);
-        getNotificationCenter().addWeakObserver(this, NotificationCenter.updateInterfaces);
-        getNotificationCenter().addWeakObserver(this, NotificationCenter.dialogDeleted);
-        getNotificationCenter().addWeakObserver(this, NotificationCenter.channelRightsUpdated);
+        getNotificationCenter().addObserver(this, NotificationCenter.updateInterfaces);
+        getNotificationCenter().addObserver(this, NotificationCenter.dialogDeleted);
+        getNotificationCenter().addObserver(this, NotificationCenter.channelRightsUpdated);
 
         if (info != null) {
             loadLinksCount();
@@ -467,6 +467,15 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         AndroidUtilities.requestAdjustResize(getParentActivity(), classGuid);
         updateFields(true, true);
         imageUpdater.onResume();
+
+        if (currentUser != null && currentUser.bot && !currentUser.bot_can_edit || currentUser == null && currentChat != null && !ChatObject.canChangeChatInfo(currentChat)) {
+            AndroidUtilities.runOnUIThread(() -> {
+                if (getParentActivity() == null) {
+                    return;
+                }
+                BulletinFactory.of(this).createSimpleBulletin(R.raw.info, getString(R.string.EditLocalNameOverride)).show();
+            }, 500);
+        }
     }
 
     @Override
@@ -517,20 +526,15 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
     }
 
     @Override
-    protected boolean useSimpleActionBar() {
-        return true;
-    }
-
-    @Override
     public View createView(Context context) {
-        setHasOwnBackground(true);
         if (nameTextView != null) {
             nameTextView.onDestroy();
         }
 
-        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        actionBar.setAllowOverlayTitle(true);
 
-        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
@@ -539,6 +543,12 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                     }
                 } else if (id == done_button) {
                     processDone();
+                } else if (id == fake_done_button) {
+                    if (currentUser != null) {
+                        setBotNameOverride();
+                    } else {
+                        setChatNameOverride();
+                    }
                 }
             }
         });
@@ -555,7 +565,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 setMeasuredDimension(widthSize, heightSize);
                 heightSize -= getPaddingTop();
 
-                measureChildWithMargins(simpleActionBar, widthMeasureSpec, 0, heightMeasureSpec, 0);
+                measureChildWithMargins(actionBar, widthMeasureSpec, 0, heightMeasureSpec, 0);
 
                 int keyboardSize = measureKeyboardHeight();
                 if (keyboardSize > dp(20)) {
@@ -567,7 +577,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 int childCount = getChildCount();
                 for (int i = 0; i < childCount; i++) {
                     View child = getChildAt(i);
-                    if (child == null || child.getVisibility() == GONE || child == simpleActionBar) {
+                    if (child == null || child.getVisibility() == GONE || child == actionBar) {
                         continue;
                     }
                     if (nameTextView != null && nameTextView.isPopupView(child)) {
@@ -664,23 +674,24 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         };
         sizeNotifierFrameLayout.setOnTouchListener((v, event) -> true);
         fragmentView = sizeNotifierFrameLayout;
+        fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
 
         LinearLayout linearLayout1 = linearLayout = new SectionsScrollView.SectionsLinearLayout(context);
 
         scrollView = new SectionsScrollView(context, linearLayout, resourceProvider, false);
         scrollView.setFillViewport(true);
-        scrollView.setDrawBackground(true);
         sizeNotifierFrameLayout.addView(scrollView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        actionBar.setAdaptiveBackground(scrollView);
 
         scrollView.addView(linearLayout1, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         linearLayout1.setOrientation(LinearLayout.VERTICAL);
 
-        simpleActionBar.setTitle(getString(R.string.ChannelEdit));
+        actionBar.setTitle(getString(R.string.ChannelEdit));
 
         avatarContainer = new LinearLayout(context);
         avatarContainer.setOrientation(LinearLayout.VERTICAL);
-        ThemeBind.backgroundColor(avatarContainer, Theme.key_windowBackgroundWhite);
+        avatarContainer.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
         linearLayout1.addView(avatarContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         FrameLayout frameLayout = new FrameLayout(context);
@@ -705,7 +716,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         };
         avatarImage.setRoundRadius(forum ? dp(16) : dp(32));
 
-        if (currentUser != null || ChatObject.canChangeChatInfo(currentChat)) {
+        if (canEditBotInfo() || currentUser == null && ChatObject.canChangeChatInfo(currentChat)) {
             frameLayout.addView(avatarImage, LayoutHelper.createFrame(64, 64, Gravity.TOP | (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT), LocaleController.isRTL ? 0 : 16, 12, LocaleController.isRTL ? 16 : 0, 8));
 
             Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -773,7 +784,8 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         } else {
             nameTextView.setHint(getString("GroupName", R.string.GroupName));
         }
-        nameTextView.setEnabled(currentChat != null || ChatObject.canChangeChatInfo(currentChat));
+        // nameTextView.setEnabled(currentChat != null || ChatObject.canChangeChatInfo(currentChat));
+        nameTextView.setEnabled(true);
         nameTextView.setFocusable(nameTextView.isEnabled());
         nameTextView.getEditText().addTextChangedListener(new TextWatcher() {
             @Override
@@ -803,14 +815,14 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         settingsContainer.setOrientation(LinearLayout.VERTICAL);
         linearLayout1.addView(settingsContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        if (currentUser != null || ChatObject.canChangeChatInfo(currentChat)) {
+        if (canEditBotInfo() || currentUser == null && ChatObject.canChangeChatInfo(currentChat)) {
             setAvatarCell = new TextCell(context) {
                 @Override
                 protected void onDraw(Canvas canvas) {
                     canvas.drawLine(LocaleController.isRTL ? 0 : dp(20), getMeasuredHeight() - 1, getMeasuredWidth() - (LocaleController.isRTL ? dp(20) : 0), getMeasuredHeight() - 1, Theme.dividerPaint);
                 }
             };
-            ThemeBind.selectorBackground(setAvatarCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+            setAvatarCell.setBackgroundDrawable(Theme.getSelectorDrawable(false));
             setAvatarCell.setColors(Theme.key_windowBackgroundWhiteBlueIcon, Theme.key_windowBackgroundWhiteBlueButton);
             setAvatarCell.setOnClickListener(v -> {
                 openSetPhotoAlert();
@@ -820,20 +832,20 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 
         descriptionTextView = new EditTextBoldCursor(context);
         descriptionTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        ThemeBind.hintTextColor(descriptionTextView, Theme.key_windowBackgroundWhiteHintText);
-        ThemeBind.textColor(descriptionTextView, Theme.key_windowBackgroundWhiteBlackText);
+        descriptionTextView.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText));
+        descriptionTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
         descriptionTextView.setPadding(0, 0, 0, dp(6));
         descriptionTextView.setBackgroundDrawable(null);
         descriptionTextView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
         descriptionTextView.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
         descriptionTextView.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        descriptionTextView.setEnabled(currentUser != null || ChatObject.canChangeChatInfo(currentChat));
+        descriptionTextView.setEnabled(currentUser != null ? canEditBotInfo() : ChatObject.canChangeChatInfo(currentChat));
         descriptionTextView.setFocusable(descriptionTextView.isEnabled());
         inputFilters = new InputFilter[1];
         inputFilters[0] = new InputFilter.LengthFilter(255);
         descriptionTextView.setFilters(inputFilters);
         descriptionTextView.setHint(getString("DescriptionOptionalPlaceholder", R.string.DescriptionOptionalPlaceholder));
-        ThemeBind.cursorColor(descriptionTextView, Theme.key_windowBackgroundWhiteBlackText);
+        descriptionTextView.setCursorColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
         descriptionTextView.setCursorSize(dp(20));
         descriptionTextView.setCursorWidth(1.5f);
         if (descriptionTextView.isEnabled()) {
@@ -875,7 +887,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         if (currentChat != null) {
             if (currentChat.megagroup && (info == null || info.can_set_location)) {
                 locationCell = new TextCell(context);
-                ThemeBind.selectorBackground(locationCell, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                locationCell.setBackgroundDrawable(Theme.getSelectorDrawable(true));
                 typeEditContainer.addView(locationCell, LayoutHelper.createLinear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 locationCell.setOnClickListener(v -> {
                     if (!AndroidUtilities.isMapsInstalled(ChatEditActivity.this)) {
@@ -902,7 +914,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 
             if (currentChat.creator && (info == null || info.can_set_username)) {
                 typeCell = new TextCell(context);
-                ThemeBind.selectorBackground(typeCell, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                typeCell.setBackgroundDrawable(Theme.getSelectorDrawable(true));
                 typeEditContainer.addView(typeCell, LayoutHelper.createLinear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 typeCell.setOnClickListener(v -> {
                     ChatEditTypeActivity fragment = new ChatEditTypeActivity(chatId, locationCell != null && locationCell.getVisibility() == View.VISIBLE);
@@ -913,7 +925,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 
             if (ChatObject.isChannel(currentChat) && (isChannel && ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_CHANGE_INFO) || !isChannel && ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_PIN))) {
                 linkedCell = new TextCell(context);
-                ThemeBind.selectorBackground(linkedCell, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                linkedCell.setBackgroundDrawable(Theme.getSelectorDrawable(true));
                 typeEditContainer.addView(linkedCell, LayoutHelper.createLinear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 linkedCell.setOnClickListener(v -> {
                     ChatLinkActivity fragment = new ChatLinkActivity(chatId);
@@ -924,9 +936,9 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 
             if (ChatObject.isChannelAndNotMegaGroup(currentChat) && (isChannel && ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_CHANGE_INFO))) {
                 suggestedCell = new TextCell(context);
-                ThemeBind.selectorBackground(suggestedCell, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                suggestedCell.setBackground(Theme.getSelectorDrawable(true));
                 suggestedCell.setTextAndValueAndIcon(
-                        (LocaleController.getString(R.string.PostSuggestions)),
+                        TextCell.applyNewSpan(LocaleController.getString(R.string.PostSuggestions)),
                         "",
                         R.drawable.msg_markunread, true);
                 typeEditContainer.addView(suggestedCell, LayoutHelper.createLinear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -939,7 +951,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 
             if (ChatObject.isChannelAndNotMegaGroup(currentChat) && ChatObject.canChangeChatInfo(currentChat)) {
                 colorCell = new PeerColorActivity.ChangeNameColorCell(currentAccount, -currentChat.id, context, getResourceProvider());
-                ThemeBind.selectorBackground(colorCell, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                colorCell.setBackground(Theme.getSelectorDrawable(true));
                 typeEditContainer.addView(colorCell, LayoutHelper.createLinear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 colorCell.setOnClickListener(v -> {
                     presentFragment(new ChannelColorActivity(-currentChat.id).setOnApplied(this));
@@ -953,11 +965,14 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             if (ChatObject.isChannelAndNotMegaGroup(currentChat) && !ChatObject.isCommunity(currentChat)) {
                 final long dialogId = -currentChat.id;
                 autoTranslationCell = new TextCell(context, 23, false, true, resourceProvider);
-                ThemeBind.selectorBackground(autoTranslationCell, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                autoTranslationCell.setBackground(Theme.getSelectorDrawable(true));
+                if (ChatObject.isChannelAndNotMegaGroup(currentChat) && (!ChatObject.hasAdminRights(currentChat))) {
+                    autoTranslationCell.setVisibility(View.GONE);
+                }
                 autoTranslationCell.setTextAndCheckAndIcon(getString(R.string.ChannelAutotranslation), currentChat.autotranslation, R.drawable.msg_translate, false);
                 getMessagesController().getBoostsController().getBoostsStats(dialogId, boostsStatus -> {
                     if (boostsStatus != null) {
-                        autoTranslationCell.getCheckBox().setIcon(boostsStatus.level < getMessagesController().config.channelAutotranslationLevelMin.get() ? R.drawable.permission_locked : 0);
+                        autoTranslationCell.getCheckBox().setIcon(boostsStatus.level < getMessagesController().channelAutotranslationLevelMin ? R.drawable.permission_locked : 0);
                     }
                 });
                 typeEditContainer.addView(autoTranslationCell, LayoutHelper.createLinear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -976,9 +991,9 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                             currentChat.level = boostsStatus.level;
                             getMessagesController().putChat(currentChat, false);
                         }
-                        autoTranslationCell.getCheckBox().setIcon(boostsStatus.level < getMessagesController().config.channelAutotranslationLevelMin.get() ? R.drawable.permission_locked : 0);
+                        autoTranslationCell.getCheckBox().setIcon(boostsStatus.level < getMessagesController().channelAutotranslationLevelMin ? R.drawable.permission_locked : 0);
 
-                        if (newValue && boostsStatus.level < getMessagesController().config.channelAutotranslationLevelMin.get()) {
+                        if (newValue && boostsStatus.level < getMessagesController().channelAutotranslationLevelMin) {
                             autoTranslationCell.setChecked(false);
                             loading[0] = false;
                             getMessagesController().getBoostsController().userCanBoostChannel(dialogId, boostsStatus, canApplyBoost -> {
@@ -1024,7 +1039,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 
             if (!isChannel && ChatObject.canBlockUsers(currentChat) && (ChatObject.isChannel(currentChat) || currentChat.creator)) {
                 historyCell = new TextCell(context);
-                ThemeBind.selectorBackground(historyCell, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                historyCell.setBackgroundDrawable(Theme.getSelectorDrawable(true));
                 typeEditContainer.addView(historyCell, LayoutHelper.createLinear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 historyCell.setOnClickListener(v -> {
                     BottomSheet.Builder builder = new BottomSheet.Builder(context);
@@ -1047,14 +1062,14 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                     for (int a = 0; a < 2; a++) {
                         buttons[a] = new RadioButtonCell(context, true);
                         buttons[a].setTag(a);
-                        ThemeBind.selectorBackground(buttons[a], Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+                        buttons[a].setBackgroundDrawable(Theme.getSelectorDrawable(false));
                         if (a == 0) {
-                            buttons[a].setTextAndValue(getString("ChatHistoryVisible", R.string.ChatHistoryVisible), getString("ChatHistoryVisibleInfo", R.string.ChatHistoryVisibleInfo), true, !historyHidden);
+                            buttons[a].setTextAndValueAndCheck(getString("ChatHistoryVisible", R.string.ChatHistoryVisible), getString("ChatHistoryVisibleInfo", R.string.ChatHistoryVisibleInfo), true, !historyHidden);
                         } else {
                             if (ChatObject.isChannel(currentChat)) {
-                                buttons[a].setTextAndValue(getString("ChatHistoryHidden", R.string.ChatHistoryHidden), getString("ChatHistoryHiddenInfo", R.string.ChatHistoryHiddenInfo), false, historyHidden);
+                                buttons[a].setTextAndValueAndCheck(getString("ChatHistoryHidden", R.string.ChatHistoryHidden), getString("ChatHistoryHiddenInfo", R.string.ChatHistoryHiddenInfo), false, historyHidden);
                             } else {
-                                buttons[a].setTextAndValue(getString("ChatHistoryHidden", R.string.ChatHistoryHidden), getString("ChatHistoryHiddenInfo2", R.string.ChatHistoryHiddenInfo2), false, historyHidden);
+                                buttons[a].setTextAndValueAndCheck(getString("ChatHistoryHidden", R.string.ChatHistoryHidden), getString("ChatHistoryHiddenInfo2", R.string.ChatHistoryHiddenInfo2), false, historyHidden);
                             }
                         }
                         linearLayoutInviteContainer.addView(buttons[a], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
@@ -1076,7 +1091,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             if (ChatObject.isMegagroup(currentChat) && ChatObject.hasAdminRights(currentChat) && !ChatObject.isCommunity(currentChat)) {
                 MessagesController.getInstance(currentAccount).getBoostsController().getBoostsStats(-currentChat.id, boostsStatus -> this.boostsStatus = boostsStatus);
                 colorCell = new PeerColorActivity.ChangeNameColorCell(currentAccount, -currentChat.id, context, getResourceProvider());
-                ThemeBind.selectorBackground(colorCell, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+                colorCell.setBackground(Theme.getSelectorDrawable(true));
                 typeEditContainer.addView(colorCell, LayoutHelper.createLinear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 colorCell.setOnClickListener(v -> {
                     GroupColorActivity activity = new GroupColorActivity(-currentChat.id);
@@ -1097,8 +1112,8 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 //                });
             } else if (currentChat.creator) {
                 forumsCell = new TextCell(context, 23, false, true, null);
-                ThemeBind.selectorBackground(forumsCell, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
-                forumsCell.setTextAndCheckAndIcon((getString(R.string.ChannelTopics)), forum, R.drawable.msg_topics, false);
+                forumsCell.setBackground(Theme.getSelectorDrawable(true));
+                forumsCell.setTextAndCheckAndIcon(applyNewSpan(getString(R.string.ChannelTopics)), forum, R.drawable.msg_topics, false);
                 forumsCell.getCheckBox().setIcon(canForum ? 0 : R.drawable.permission_locked);
                 typeEditContainer.addView(forumsCell, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 forumsCell.setOnClickListener(v -> {
@@ -1107,25 +1122,24 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                         if (!(info == null || info.linked_chat_id == 0)) {
                             text = AndroidUtilities.replaceTags(getString("ChannelTopicsDiscussionForbidden", R.string.ChannelTopicsDiscussionForbidden));
                         } else {
-                            text = AndroidUtilities.replaceTags(LocaleController.formatPluralString("ChannelTopicsForbidden", getMessagesController().config.forumUpgradeParticipantsMin.get()));
+                            text = AndroidUtilities.replaceTags(LocaleController.formatPluralString("ChannelTopicsForbidden", getMessagesController().forumUpgradeParticipantsMin));
                         }
                         BulletinFactory.of(this).createSimpleBulletin(R.raw.topics, text).show();
                         try {
-                            frameLayout.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                            if (!NekoConfig.disableVibration.Bool()) frameLayout.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                         } catch (Exception ignored) {}
                         return;
                     }
                     EnableTopicsActivity fragment = new EnableTopicsActivity(-chatId);
                     fragment.setResourceProvider(resourceProvider);
-                    fragment.setOnForumChanged(forum, forumTabs, forumSidebar, (newForum, newTabs, newSidebar) -> {
+                    fragment.setOnForumChanged(forum, forumTabs, (newForum, newTabs) -> {
                         forum = newForum;
                         forumTabs = newTabs;
-                        forumSidebar = newSidebar;
                         avatarImage.animateToRoundRadius(forum ? dp(16) : dp(32));
                         ((TextCell) v).setChecked(forum);
                         updateFields(false, true);
 
-                        if (!donePressed && (currentChat.forum != forum || currentChat.forum_tabs != forumTabs || currentChat.forum_sidebar != forumSidebar)) {
+                        if (!donePressed && (currentChat.forum != forum || currentChat.forum_tabs != forumTabs)) {
                             if (!ChatObject.isChannel(currentChat) && forum) {
                                 Context context2 = getContext();
                                 if (context2 == null) {
@@ -1150,24 +1164,20 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                                         info.hidden_prehistory = true;
                                     }
                                     final boolean changedTabs = currentChat.forum_tabs != forumTabs;
-                                    final boolean changedSidebar = currentChat.forum_sidebar != forumSidebar;
-                                    getMessagesController().toggleChannelForum(chatId, forum, forumTabs, forumSidebar);
+                                    getMessagesController().toggleChannelForum(chatId, forum, forumTabs);
                                     currentChat.forum = forum;
                                     currentChat.forum_tabs = forumTabs;
-                                    currentChat.forum_sidebar = forumSidebar;
-                                    if (changedTabs || changedSidebar) {
-                                        updatePastFragmentsOnTabs(changedTabs);
+                                    if (changedTabs) {
+                                        updatePastFragmentsOnTabs();
                                     }
                                 });
                             } else {
                                 final boolean changedTabs = currentChat.forum_tabs != forumTabs;
-                                final boolean changedSidebar = currentChat.forum_sidebar != forumSidebar;
-                                getMessagesController().toggleChannelForum(chatId, forum, forumTabs, forumSidebar);
+                                getMessagesController().toggleChannelForum(chatId, forum, forumTabs);
                                 currentChat.forum = forum;
                                 currentChat.forum_tabs = forumTabs;
-                                currentChat.forum_sidebar = forumSidebar;
-                                if (changedTabs || changedSidebar) {
-                                    updatePastFragmentsOnTabs(changedTabs);
+                                if (changedTabs) {
+                                    updatePastFragmentsOnTabs();
                                 }
                             }
                         }
@@ -1179,9 +1189,12 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             updateColorCell();
         }
 
-        SimpleActionBarMenu menu = simpleActionBar.createMenu();
-        if (currentUser != null || ChatObject.canChangeChatInfo(currentChat) || /*signCell != null ||*/ historyCell != null) {
-            doneButton = simpleActionBar.createDoneButton(done_button, getString(R.string.Save));
+        ActionBarMenu menu = actionBar.createMenu();
+        if (canEditBotInfo() || currentUser == null && (ChatObject.canChangeChatInfo(currentChat) || /*signCell != null ||*/ historyCell != null)) {
+            doneButton = menu.addItemWithWidth(done_button, R.drawable.ic_ab_done, dp(56));
+            doneButton.setContentDescription(getString("Done", R.string.Done));
+        } else {
+            menu.addItemWithWidth(fake_done_button, R.drawable.ic_ab_done, dp(56));
         }
 
         if (locationCell != null || /*signCell != null ||*/ historyCell != null || typeCell != null || linkedCell != null || forumsCell != null) {
@@ -1202,8 +1215,11 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 
         if (currentChat != null) {
             blockCell = new TextCell(context);
-            ThemeBind.selectorBackground(blockCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
-            blockCell.setVisibility(ChatObject.isChannel(currentChat) || currentChat.creator || ChatObject.hasAdminRights(currentChat) && ChatObject.canChangeChatInfo(currentChat) ? View.VISIBLE : View.GONE);
+            blockCell.setBackground(Theme.getSelectorDrawable(false));
+            if (ChatObject.isChannelAndNotMegaGroup(currentChat) && (!ChatObject.hasAdminRights(currentChat))) {
+                blockCell.setVisibility(View.GONE);
+            }
+//            blockCell.setVisibility(ChatObject.isChannel(currentChat) || currentChat.creator || ChatObject.hasAdminRights(currentChat) && ChatObject.canChangeChatInfo(currentChat) ? View.VISIBLE : View.GONE);
             blockCell.setOnClickListener(v -> {
                 Bundle args = new Bundle();
                 args.putLong("chat_id", chatId);
@@ -1214,7 +1230,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             });
 
             inviteLinksCell = new TextCell(context);
-            ThemeBind.selectorBackground(inviteLinksCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+            inviteLinksCell.setBackground(Theme.getSelectorDrawable(false));
             inviteLinksCell.setOnClickListener(v -> {
                 ManageLinksActivity fragment = new ManageLinksActivity(chatId, 0, 0);
                 fragment.setInfo(info, info.exported_invite);
@@ -1222,7 +1238,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             });
 
             reactionsCell = new TextCell(context);
-            ThemeBind.selectorBackground(reactionsCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+            reactionsCell.setBackground(Theme.getSelectorDrawable(false));
             reactionsCell.setOnClickListener(v -> {
                 if (ChatObject.isChannelAndNotMegaGroup(currentChat)) {
                     presentFragment(new ChatCustomReactionsEditActivity(chatId, info));
@@ -1235,22 +1251,11 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 }
             });
 
-            if (ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_MANAGE_WELCOME)) {
-                welcomeMessagesCell = new TextCell(context);
-                ThemeBind.selectorBackground(welcomeMessagesCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
-                welcomeMessagesCell.setOnClickListener(v -> {
-                    Bundle args = new Bundle();
-                    args.putInt("chatMode", ChatActivity.MODE_WELCOME_MESSAGES);
-                    args.putLong("chat_id", chatId);
-                    args.putLong("welcome_messages_chat_id", chatId);
-                    ChatActivity chatActivity = new ChatActivity(args);
-                    presentFragment(chatActivity);
-                });
-                checkWelcomeMessagesValue();
-            }
-
             adminCell = new TextCell(context);
-            ThemeBind.selectorBackground(adminCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+            adminCell.setBackground(Theme.getSelectorDrawable(false));
+            if (ChatObject.isChannelAndNotMegaGroup(currentChat) && (!ChatObject.hasAdminRights(currentChat))) {
+                adminCell.setVisibility(View.GONE);
+            }
             adminCell.setOnClickListener(v -> {
                 Bundle args = new Bundle();
                 args.putLong("chat_id", chatId);
@@ -1261,7 +1266,10 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             });
 
             membersCell = new TextCell(context);
-            ThemeBind.selectorBackground(membersCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+            membersCell.setBackgroundDrawable(Theme.getSelectorDrawable(false));
+            if (ChatObject.isChannelAndNotMegaGroup(currentChat) && (!ChatObject.hasAdminRights(currentChat))) {
+                membersCell.setVisibility(View.GONE);
+            }
             membersCell.setOnClickListener(v -> {
                 Bundle args = new Bundle();
                 args.putLong("chat_id", chatId);
@@ -1273,7 +1281,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 
             if (!ChatObject.isChannelAndNotMegaGroup(currentChat)) {
                 memberRequestsCell = new TextCell(context);
-                ThemeBind.selectorBackground(memberRequestsCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+                memberRequestsCell.setBackground(Theme.getSelectorDrawable(false));
                 memberRequestsCell.setOnClickListener(v -> {
                     MemberRequestsActivity activity = new MemberRequestsActivity(chatId);
                     presentFragment(activity);
@@ -1282,7 +1290,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 
             channelAffiliateProgramsCell = new TextCell(context);
             channelAffiliateProgramsCell.setTextAndIcon(ChatEditActivity.applyNewSpan(LocaleController.getString(R.string.ChannelAffiliatePrograms)), R.drawable.menu_feature_premium, false);
-            ThemeBind.selectorBackground(channelAffiliateProgramsCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+            channelAffiliateProgramsCell.setBackground(Theme.getSelectorDrawable(false));
             channelAffiliateProgramsCell.setOnClickListener(v -> {
                 presentFragment(new ChannelAffiliateProgramsFragment(-chatId));
             });
@@ -1291,23 +1299,23 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             if (ChatObject.isChannel(currentChat) || currentChat.gigagroup) {
                 logCell = new TextCell(context);
                 logCell.setTextAndIcon(LocaleController.getString(R.string.EventLog), R.drawable.msg_log, false);
-                ThemeBind.selectorBackground(logCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+                logCell.setBackground(Theme.getSelectorDrawable(false));
                 logCell.setOnClickListener(v -> presentFragment(new ChannelAdminLogActivity(currentChat)));
             }
 
             if (ChatObject.isBoostSupported(currentChat)) {
                 statsAndBoosts = new TextCell(context);
                 statsAndBoosts.setTextAndIcon(getString(R.string.StatisticsAndBoosts), R.drawable.msg_stats, true);
-                ThemeBind.selectorBackground(statsAndBoosts, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+                statsAndBoosts.setBackground(Theme.getSelectorDrawable(false));
+                if (ChatObject.isChannelAndNotMegaGroup(currentChat) && (!ChatObject.hasAdminRights(currentChat))) {
+                    statsAndBoosts.setVisibility(View.GONE);
+                }
                 statsAndBoosts.setOnClickListener(v -> {
                     presentFragment(StatisticActivity.create(currentChat, false));
                 });
             }
 
             infoContainer.addView(reactionsCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-            if (welcomeMessagesCell != null) {
-                infoContainer.addView(welcomeMessagesCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-            }
 
             if (!isChannel && !currentChat.gigagroup) {
                 infoContainer.addView(blockCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
@@ -1335,7 +1343,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             if (channelAffiliateProgramsCell != null) {
                 infoContainer.addView(channelAffiliateProgramsCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             }
-            if (channelAffiliateProgramsCell != null && getMessagesController().config.starrefConnectAllowed.get() && ChatObject.isChannelAndNotMegaGroup(currentChat)) {
+            if (channelAffiliateProgramsCell != null && getMessagesController().starrefConnectAllowed && ChatObject.isChannelAndNotMegaGroup(currentChat) && ChatObject.hasAdminRights(currentChat)) {
                 channelAffiliateProgramsCell.setVisibility(View.VISIBLE);
             }
             if (logCell != null) {
@@ -1345,7 +1353,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 
         if (currentUser != null) {
             publicLinkCell = new TextCell(context);
-            ThemeBind.selectorBackground(publicLinkCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+            publicLinkCell.setBackground(Theme.getSelectorDrawable(false));
             publicLinkCell.setPrioritizeTitleOverValue(true);
             infoContainer.addView(publicLinkCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             publicLinkCell.setOnClickListener(v -> {
@@ -1357,7 +1365,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             updatePublicLinksCount();
 
             botAffiliateProgramCell = new TextCell(context);
-            ThemeBind.selectorBackground(botAffiliateProgramCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+            botAffiliateProgramCell.setBackground(Theme.getSelectorDrawable(false));
             botAffiliateProgramCell.setTextAndValueAndIcon(applyNewSpan(getString(R.string.AffiliateProgramBot)), "", R.drawable.msg_shareout, true);
             infoContainer.addView(botAffiliateProgramCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             botAffiliateProgramCell.setOnClickListener(v -> {
@@ -1367,24 +1375,24 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             if (userInfo != null) {
                 botAffiliateProgramCell.setValue(userInfo.starref_program == null ? getString(R.string.AffiliateProgramBotOff) : String.format(Locale.US, "%.1f%%", userInfo.starref_program.commission_permille / 10.0f), false);
             }
-            if (!getMessagesController().config.starrefProgramAllowed.get()) {
+            if (!getMessagesController().starrefProgramAllowed) {
                 botAffiliateProgramCell.setVisibility(View.GONE);
             }
 
             editIntroCell = new TextCell(context);
-            ThemeBind.selectorBackground(editIntroCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+            editIntroCell.setBackground(Theme.getSelectorDrawable(false));
             editIntroCell.setTextAndIcon(getString(R.string.BotEditIntro), R.drawable.msg_log, true);
             infoContainer.addView(editIntroCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             editIntroCell.setOnClickListener(v -> Browser.openUrl(v.getContext(), "https://t.me/BotFather?start=" + getActiveUsername(currentUser) + "-intro"));
 
             editCommandsCell = new TextCell(context);
-            ThemeBind.selectorBackground(editCommandsCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+            editCommandsCell.setBackground(Theme.getSelectorDrawable(false));
             editCommandsCell.setTextAndIcon(getString(R.string.BotEditCommands), R.drawable.msg_media, true);
             infoContainer.addView(editCommandsCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             editCommandsCell.setOnClickListener(v -> Browser.openUrl(v.getContext(), "https://t.me/BotFather?start=" + getActiveUsername(currentUser) + "-commands"));
 
             changeBotSettingsCell = new TextCell(context);
-            ThemeBind.selectorBackground(changeBotSettingsCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+            changeBotSettingsCell.setBackground(Theme.getSelectorDrawable(false));
             changeBotSettingsCell.setTextAndIcon(getString(R.string.BotChangeSettings), R.drawable.msg_bot, true);
             infoContainer.addView(changeBotSettingsCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             changeBotSettingsCell.setOnClickListener(v -> Browser.openUrl(v.getContext(), "https://t.me/BotFather?start=" + getActiveUsername(currentUser)));
@@ -1392,8 +1400,8 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 
         if (currentChat != null) {
             if (!ChatObject.hasAdminRights(currentChat)) {
-                infoContainer.setVisibility(View.GONE);
-                settingsTopSectionCell.setVisibility(View.GONE);
+//                infoContainer.setVisibility(View.GONE);
+//                settingsTopSectionCell.setVisibility(View.GONE);
             }
 
             if (stickersCell == null) {
@@ -1423,7 +1431,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             linearLayout1.addView(botInfoCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             verifyCell = new TextCell(context);
-            ThemeBind.selectorBackground(verifyCell, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
+            verifyCell.setBackground(Theme.getSelectorDrawable(true));
             verifyCell.setTextAndIcon(getString(R.string.BotVerifyAccounts), R.drawable.menu_factcheck, false);
             verifyCell.setColors(Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText4);
             linearLayout1.addView(verifyCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
@@ -1447,7 +1455,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 balanceContainer.addView(headerCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
                 tonBalanceCell = new TextCell(context);
-                ThemeBind.selectorBackground(tonBalanceCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+                tonBalanceCell.setBackground(Theme.getSelectorDrawable(false));
                 tonBalanceCell.setPrioritizeTitleOverValue(true);
                 balanceContainer.addView(tonBalanceCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 BotStarsController c = BotStarsController.getInstance(currentAccount);
@@ -1481,7 +1489,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 tonBalanceCell.setVisibility(c.botHasTON(userId) ? View.VISIBLE : View.GONE);
 
                 starsBalanceCell = new TextCell(context);
-                ThemeBind.selectorBackground(starsBalanceCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+                starsBalanceCell.setBackground(Theme.getSelectorDrawable(false));
                 starsBalanceCell.setPrioritizeTitleOverValue(true);
                 balanceContainer.addView(starsBalanceCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 starsBalanceCell.setOnClickListener(v -> {
@@ -1515,7 +1523,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             if (linkedCommunityId != 0) {
                 communityLinkView = new CommunityLinkView2(context, resourceProvider);
                 communityLinkView.setChat(currentAccount, getMessagesController().getChat(linkedCommunityId));
-                ThemeBind.selectorBackground(communityLinkView, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+                communityLinkView.setBackground(Theme.getSelectorDrawable(false));
                 communityLinkView.setOnClickListener(v -> {
                     if (ChatObject.hasAdminRights(getMessagesController().getChat(linkedCommunityId))) {
                         Bundle bundle = new Bundle();
@@ -1534,7 +1542,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                     R.string.CommunityRemoveGroupFromCommunity
                 ), R.drawable.outline_community_remove_24, false);
                 communityUnlinkCell.setColors(Theme.key_text_RedRegular, Theme.key_text_RedRegular);
-                ThemeBind.selectorBackground(communityUnlinkCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+                communityUnlinkCell.setBackground(Theme.getSelectorDrawable(false));
                 communityUnlinkCell.setOnClickListener(v -> AlertsCreator.showSimpleConfirmAlert(ChatEditActivity.this,
                     getString(R.string.CommunityMenuRemoveFromCommunity),
                     getString(isBot ?
@@ -1562,8 +1570,8 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             } else {
                 communityCell = new TextCell(context);
                 communityCell.setColors(Theme.key_windowBackgroundWhiteBlueIcon, Theme.key_windowBackgroundWhiteBlueButton);
-                ThemeBind.textColor(communityCell.getTextView(), Theme.key_telegram_color_text);
-                ThemeBind.selectorBackground(communityCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+                communityCell.setTextColor(Theme.getColor(Theme.key_telegram_color_text));
+                communityCell.setBackground(Theme.getSelectorDrawable(false));
                 communityCell.setTextAndIcon(getString(isBot ?
                     R.string.CommunityAddBotToCommunity : isChannel ?
                     R.string.CommunityAddChannelToCommunity :
@@ -1591,8 +1599,8 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             linearLayout1.addView(deleteContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             deleteCell = new TextSettingsCell(context);
-            ThemeBind.textColor(deleteCell.getTextView(), Theme.key_text_RedRegular);
-            ThemeBind.selectorBackground(deleteCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
+            deleteCell.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+            deleteCell.setBackgroundDrawable(Theme.getSelectorDrawable(false));
             if (currentUser != null) {
                 deleteCell.setText(getString(R.string.DeleteBot), false);
             } else if (isChannel) {
@@ -1682,7 +1690,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                     hasUploadedPhoto = true;
 
                     if (cameraDrawable == null) {
-                        cameraDrawable = new RLottieDrawable(R.raw.camera_outline, dp(50), dp(50), false, null);
+                        cameraDrawable = new RLottieDrawable(R.raw.camera_outline, "" + R.raw.camera_outline, dp(50), dp(50), false, null);
                     }
                     setAvatarCell.imageView.setTranslationX(-dp(8));
                     setAvatarCell.imageView.setAnimation(cameraDrawable);
@@ -1706,8 +1714,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         setAvatarCell.imageView.playAnimation();
     }
 
-    /** Rebuilds the chat's open screens; only a change of the tabs swaps them for the topics list and back. */
-    private void updatePastFragmentsOnTabs(boolean changedTabs) {
+    private void updatePastFragmentsOnTabs() {
         if (getParentLayout() == null) return;
         List<BaseFragment> fragments = getParentLayout().getFragmentStack();
         for (int i = 0; i < fragments.size(); i++) {
@@ -1716,23 +1723,21 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 if (chatActivity.getArguments().getLong("chat_id") == chatId) {
                     getParentLayout().removeFragmentFromStack(chatActivity);
                     chatActivity.clearViews();
-                    if (getParentLayout().addFragmentToStack(chatActivity, i)) {
-                        chatActivity.onRebuiltBehind();
-                    }
-                    if (changedTabs && !forumTabs) {
+                    getParentLayout().addFragmentToStack(chatActivity, i);
+                    if (!forumTabs) {
                         Bundle bundle = new Bundle();
                         bundle.putLong("chat_id", chatId);
                         getParentLayout().addFragmentToStack(new TopicsFragment(bundle), i);
                         i++;
                     }
                 }
-            } else if (changedTabs && forumTabs && fragments.get(i) instanceof TopicsFragment) {
+            } else if (forumTabs && fragments.get(i) instanceof TopicsFragment) {
                 TopicsFragment topicsFragment = (TopicsFragment) fragments.get(i);
                 if (topicsFragment.getCurrentChat() != null && topicsFragment.getCurrentChat().id == chatId) {
                     getParentLayout().removeFragmentFromStack(topicsFragment);
                     i--;
                 }
-            } else if (changedTabs && forumTabs && fragments.get(i) instanceof DialogsActivity) {
+            } else if (forumTabs && fragments.get(i) instanceof DialogsActivity) {
                 DialogsActivity dialogsActivity = (DialogsActivity) fragments.get(i);
                 if (dialogsActivity != null && dialogsActivity.rightSlidingDialogContainer != null && dialogsActivity.rightSlidingDialogContainer.hasFragment()) {
                     dialogsActivity.rightSlidingDialogContainer.finishPreview();
@@ -1786,7 +1791,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 setAvatarCell.setTextAndIcon(getString("ChatSetPhotoOrVideo", R.string.ChatSetPhotoOrVideo), R.drawable.msg_addphoto, true);
             }
             if (cameraDrawable == null) {
-                cameraDrawable = new RLottieDrawable(R.raw.camera_outline, dp(50), dp(50), false, null);
+                cameraDrawable = new RLottieDrawable(R.raw.camera_outline, "" + R.raw.camera_outline, dp(50), dp(50), false, null);
             }
             setAvatarCell.imageView.setTranslationX(-dp(8));
             setAvatarCell.imageView.setAnimation(cameraDrawable);
@@ -1794,7 +1799,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
             PhotoViewer.getInstance().checkCurrentImageVisibility();
         }
-        if (channelAffiliateProgramsCell != null && getMessagesController().config.starrefConnectAllowed.get() && ChatObject.isChannelAndNotMegaGroup(currentChat)) {
+        if (channelAffiliateProgramsCell != null && getMessagesController().starrefConnectAllowed && ChatObject.isChannelAndNotMegaGroup(currentChat) && ChatObject.hasAdminRights(currentChat)) {
             channelAffiliateProgramsCell.setVisibility(View.VISIBLE);
         }
     }
@@ -1804,7 +1809,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             canForum = false;
             return;
         }
-        canForum = (forum || Math.max(info == null ? 0 : info.participants_count, currentChat.participants_count) >= getMessagesController().config.forumUpgradeParticipantsMin.get()) && (info == null || info.linked_chat_id == 0);
+        canForum = (forum || Math.max(info == null ? 0 : info.participants_count, currentChat.participants_count) >= getMessagesController().forumUpgradeParticipantsMin) && (info == null || info.linked_chat_id == 0);
         if (forumsCell != null) {
             forumsCell.getCheckBox().setIcon(canForum ? 0 : R.drawable.permission_locked);
         }
@@ -1820,7 +1825,6 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 }
                 boolean infoWasEmpty = info == null;
                 info = chatFull;
-                checkWelcomeMessagesValue();
                 updateCanForum();
                 historyHidden = !ChatObject.isChannel(currentChat) || info.hidden_prehistory;
                 updateFields(false, false);
@@ -1835,9 +1839,6 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             if (this.chatId != chatId) return;
             forum = enabledForum;
             forumTabs = enabledTabs;
-            if (args.length > 3) {
-                forumSidebar = (boolean) args[3];
-            }
             if (forumsCell != null) {
                 forumsCell.setChecked(forum);
             }
@@ -2003,7 +2004,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 avatarImage.setImage(ImageLocation.getForLocal(avatar), "50_50", avatarDrawable, currentUser != null ? currentUser : currentChat);
                 setAvatarCell.setTextAndIcon(getString("ChatSetNewPhoto", R.string.ChatSetNewPhoto), R.drawable.msg_addphoto, true);
                 if (cameraDrawable == null) {
-                    cameraDrawable = new RLottieDrawable(R.raw.camera_outline, dp(50), dp(50), false, null);
+                    cameraDrawable = new RLottieDrawable(R.raw.camera_outline, "" + R.raw.camera_outline, dp(50), dp(50), false, null);
                 }
                 setAvatarCell.imageView.setTranslationX(-dp(8));
                 setAvatarCell.imageView.setAnimation(cameraDrawable);
@@ -2029,11 +2030,16 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 if (invoked) {
                     showDialog(new AlertDialog.Builder(getParentActivity())
                             .setTitle(getString(R.string.UserRestrictionsApplyChanges))
-                            .setMessage(getString(R.string.BotSettingsChangedAlert))
-                            .setPositiveButton(getString(R.string.ApplyTheme), (dialogInterface, i) -> processDone())
-                            .setNegativeButton(getString(R.string.PassportDiscard), (dialog, which) -> finishFragment())
-                            .create());
-                }
+                        .setMessage(getString(R.string.BotSettingsChangedAlert))
+                        .setPositiveButton(getString(R.string.ApplyTheme), (dialogInterface, i) -> {
+                            if (canEditBotInfo()) {
+                                processDone();
+                            } else {
+                                setBotNameOverride();
+                            }
+                        })
+                        .setNegativeButton(getString(R.string.PassportDiscard), (dialog, which) -> finishFragment())
+                        .create());}
                 return false;
             }
             return true;
@@ -2053,7 +2059,13 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 } else {
                     builder.setMessage(getString("GroupSettingsChangedAlert", R.string.GroupSettingsChangedAlert));
                 }
-                builder.setPositiveButton(getString("ApplyTheme", R.string.ApplyTheme), (dialogInterface, i) -> processDone());
+                builder.setPositiveButton(getString("ApplyTheme", R.string.ApplyTheme), (dialogInterface, i) -> {
+                if (ChatObject.hasAdminRights(currentChat)) {
+                    processDone();
+                } else {
+                    setChatNameOverride();
+                }
+            });
                 builder.setNegativeButton(getString("PassportDiscard", R.string.PassportDiscard), (dialog, which) -> finishFragment());
                 showDialog(builder.create());
             }
@@ -2075,6 +2087,41 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             }
         }
         return count;
+    }
+
+    private int getChannelAdminCount() {
+        if (info == null || info.participants == null || info.participants.participants == null) {
+            if (realAdminCount != 0)
+                return realAdminCount;
+            getRealChannelAdminCount();
+            return 0;
+        }
+        int count = 0;
+        for (int a = 0, N = info.participants.participants.size(); a < N; a++) {
+            TLRPC.ChatParticipant chatParticipant = info.participants.participants.get(a);
+            TLRPC.ChannelParticipant channelParticipant = ((TLRPC.TL_chatChannelParticipant) chatParticipant).channelParticipant;
+            if (channelParticipant instanceof TLRPC.TL_channelParticipantAdmin ||
+                    channelParticipant instanceof TLRPC.TL_channelParticipantCreator) {
+                count++;
+            }
+        }
+        realAdminCount = count;
+        return count;
+    }
+
+    private void getRealChannelAdminCount() {
+        TLRPC.TL_channels_getParticipants req = new TLRPC.TL_channels_getParticipants();
+        req.channel = getMessagesController().getInputChannel(chatId);
+        req.filter = new TLRPC.TL_channelParticipantsAdmins();
+        int reqId = getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (adminCell == null || response == null) {
+                return;
+            }
+            TLRPC.TL_channels_channelParticipants res = (TLRPC.TL_channels_channelParticipants) response;
+            realAdminCount = res.count;
+            adminCell.setTextAndValueAndIcon(LocaleController.getString("ChannelAdministrators", R.string.ChannelAdministrators), String.format("%d", res.count), R.drawable.msg_admins, true);
+        }));
+        getConnectionsManager().bindRequestToGuid(reqId, classGuid);
     }
 
     private void processDone() {
@@ -2170,12 +2217,10 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         if (descriptionTextView != null && !about.equals(descriptionTextView.getText().toString())) {
             getMessagesController().updateChatAbout(chatId, descriptionTextView.getText().toString(), info);
         }
-        if (forum != currentChat.forum || forumTabs != currentChat.forum_tabs || forumSidebar != currentChat.forum_sidebar) {
+        if (forum != currentChat.forum || forumTabs != currentChat.forum_tabs) {
             final boolean changedTabs = forumTabs != currentChat.forum_tabs;
-            final boolean changedSidebar = forumSidebar != currentChat.forum_sidebar;
-            final boolean changedForum = forum != currentChat.forum;
-            getMessagesController().toggleChannelForum(chatId, forum, forumTabs, forumSidebar);
-            if (forum && !forumTabs && (changedForum || changedTabs)) {
+            getMessagesController().toggleChannelForum(chatId, forum, forumTabs);
+            if (forum && !forumTabs) {
                 List<BaseFragment> fragments = getParentLayout().getFragmentStack();
                 for (int i = 0; i < fragments.size(); i++) {
                     if (fragments.get(i) instanceof ChatActivity) {
@@ -2189,8 +2234,8 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                     }
                 }
             }
-            if (changedTabs || changedSidebar) {
-                updatePastFragmentsOnTabs(changedTabs);
+            if (changedTabs) {
+                updatePastFragmentsOnTabs();
             }
         }
         finishFragment();
@@ -2306,11 +2351,10 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             availableReactions = info.available_reactions;
             preloadedReactions.clear();
             preloadedReactions.addAll(ReactionsUtils.startPreloadReactions(currentChat, info));
-            if (channelAffiliateProgramsCell != null && getMessagesController().config.starrefConnectAllowed.get() && ChatObject.isChannelAndNotMegaGroup(currentChat)) {
+            if (channelAffiliateProgramsCell != null && getMessagesController().starrefConnectAllowed && ChatObject.isChannelAndNotMegaGroup(currentChat) && ChatObject.hasAdminRights(currentChat)) {
                 channelAffiliateProgramsCell.setVisibility(View.VISIBLE);
             }
         }
-        checkWelcomeMessagesValue();
     }
 
     private void updateFields(boolean updateChat, boolean animated) {
@@ -2430,6 +2474,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                     } else {
                         int count = 0;
                         int totalCount = forum ? 16 : 15;
+                        totalCount += 3;
                         if (currentChat.default_banned_rights != null) {
                             if (!currentChat.default_banned_rights.send_plain) {
                                 count++;
@@ -2459,7 +2504,16 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                         memberRequestsCell.setTextAndValueAndIcon(getString("MemberRequests", R.string.MemberRequests), String.format("%d", info.requests_pending), R.drawable.msg_requests, logCell != null && logCell.getVisibility() == View.VISIBLE);
                     }
                 }
-                adminCell.setTextAndValueAndIcon(getString("ChannelAdministrators", R.string.ChannelAdministrators), String.format("%d", ChatObject.isChannel(currentChat) ? info.admins_count : getAdminCount()), R.drawable.msg_admins, true);
+                if (ChatObject.hasAdminRights(currentChat)) {
+                    adminCell.setTextAndValueAndIcon(getString("ChannelAdministrators", R.string.ChannelAdministrators), String.format("%d", ChatObject.isChannel(currentChat) ? info.admins_count : getAdminCount()), R.drawable.msg_admins, true);
+                } else {
+                    if (ChatObject.isChannel(currentChat) && info.participants != null && info.participants.participants != null && info.participants.participants.size() != info.participants_count && realAdminCount == 0) {
+                        adminCell.setTextAndIcon(getString("ChannelAdministrators", R.string.ChannelAdministrators), R.drawable.msg_admins, true);
+                        getRealChannelAdminCount();
+                    } else {
+                        adminCell.setTextAndValueAndIcon(getString("ChannelAdministrators", R.string.ChannelAdministrators), String.format("%d", ChatObject.isChannel(currentChat) ? realAdminCount == 0 ? getChannelAdminCount() : realAdminCount : getAdminCount()), R.drawable.msg_admins, true);
+                    }
+                }
             } else {
                 if (isChannel && !ChatObject.isCommunity(currentChat)) {
                     membersCell.setTextAndIcon(getString("ChannelSubscribers", R.string.ChannelSubscribers), R.drawable.msg_groups, true);
@@ -2494,6 +2548,8 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         if (suggestedCell != null) {
             updateSuggestedCell(animated);
         }
+
+        if (logCell != null && !ChatObject.hasAdminRights(currentChat)) logCell.setVisibility(View.GONE);
     }
 
     public void updateColorCell() {
@@ -2516,14 +2572,14 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             final TLRPC.Chat mfChat = getMessagesController().getChat(currentChat.linked_monoforum_id);
             final long stars = forced != null ? forced : (mfChat != null ? mfChat.send_paid_messages_stars : 0);
             suggestedCell.setTextAndValueAndIcon(
-                (LocaleController.getString(R.string.PostSuggestions)),
+                TextCell.applyNewSpan(LocaleController.getString(R.string.PostSuggestions)),
                 StarsIntroActivity.replaceStarsWithPlain(
                     LocaleController.formatString(R.string.PostSuggestionsStars, stars),
                     0.66f),
                 R.drawable.msg_markunread, true);
         } else {
             suggestedCell.setTextAndValueAndIcon(
-                (LocaleController.getString(R.string.PostSuggestions)),
+                TextCell.applyNewSpan(LocaleController.getString(R.string.PostSuggestions)),
                 LocaleController.getString(R.string.PostSuggestionsOff),
                 R.drawable.msg_markunread, true);
         }
@@ -2646,37 +2702,71 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
-        ThemeDescription.ThemeDescriptionDelegate cellDelegate = this::cellDelegateThemeColors;
+        ThemeDescription.ThemeDescriptionDelegate cellDelegate = () -> {
+            if (avatarImage != null) {
+                avatarImage.invalidate();
+            }
+        };
 
+        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundGray));
 
 //        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
 
         themeDescriptions.add(new ThemeDescription(setAvatarCell, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
         themeDescriptions.add(new ThemeDescription(setAvatarCell, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{TextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueButton));
         themeDescriptions.add(new ThemeDescription(setAvatarCell, 0, new Class[]{TextCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueIcon));
         themeDescriptions.add(new ThemeDescription(membersCell, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
+        themeDescriptions.add(new ThemeDescription(membersCell, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{TextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(membersCell, 0, new Class[]{TextCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayIcon));
         themeDescriptions.add(new ThemeDescription(adminCell, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
+        themeDescriptions.add(new ThemeDescription(adminCell, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{TextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(adminCell, 0, new Class[]{TextCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayIcon));
         themeDescriptions.add(new ThemeDescription(inviteLinksCell, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
+        themeDescriptions.add(new ThemeDescription(inviteLinksCell, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{TextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(inviteLinksCell, 0, new Class[]{TextCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayIcon));
         if (memberRequestsCell != null) {
             themeDescriptions.add(new ThemeDescription(memberRequestsCell, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
+            themeDescriptions.add(new ThemeDescription(memberRequestsCell, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{TextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+            themeDescriptions.add(new ThemeDescription(memberRequestsCell, 0, new Class[]{TextCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayIcon));
         }
 
         themeDescriptions.add(new ThemeDescription(blockCell, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
+        themeDescriptions.add(new ThemeDescription(blockCell, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{TextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(blockCell, 0, new Class[]{TextCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayIcon));
         themeDescriptions.add(new ThemeDescription(logCell, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
+        themeDescriptions.add(new ThemeDescription(logCell, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{TextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(logCell, 0, new Class[]{TextCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayIcon));
 
         themeDescriptions.add(new ThemeDescription(typeCell, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
+        themeDescriptions.add(new ThemeDescription(typeCell, 0, new Class[]{TextDetailCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(typeCell, 0, new Class[]{TextDetailCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
         themeDescriptions.add(new ThemeDescription(historyCell, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
+        themeDescriptions.add(new ThemeDescription(historyCell, 0, new Class[]{TextDetailCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(historyCell, 0, new Class[]{TextDetailCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
         themeDescriptions.add(new ThemeDescription(locationCell, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
+        themeDescriptions.add(new ThemeDescription(locationCell, 0, new Class[]{TextDetailCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(locationCell, 0, new Class[]{TextDetailCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
 
+        themeDescriptions.add(new ThemeDescription(nameTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(nameTextView, ThemeDescription.FLAG_HINTTEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteHintText));
         themeDescriptions.add(new ThemeDescription(nameTextView, ThemeDescription.FLAG_BACKGROUNDFILTER, null, null, null, null, Theme.key_windowBackgroundWhiteInputField));
         themeDescriptions.add(new ThemeDescription(nameTextView, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_DRAWABLESELECTEDSTATE, null, null, null, null, Theme.key_windowBackgroundWhiteInputFieldActivated));
+        themeDescriptions.add(new ThemeDescription(descriptionTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(descriptionTextView, ThemeDescription.FLAG_HINTTEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteHintText));
 
+        themeDescriptions.add(new ThemeDescription(avatarContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
         themeDescriptions.add(new ThemeDescription(settingsContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
         themeDescriptions.add(new ThemeDescription(typeEditContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
         themeDescriptions.add(new ThemeDescription(deleteContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
         themeDescriptions.add(new ThemeDescription(stickersContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
         themeDescriptions.add(new ThemeDescription(infoContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
 
+        themeDescriptions.add(new ThemeDescription(settingsTopSectionCell, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{ShadowSectionCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
+        themeDescriptions.add(new ThemeDescription(settingsSectionCell, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{ShadowSectionCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
+        themeDescriptions.add(new ThemeDescription(deleteInfoCell, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{ShadowSectionCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
 
 //        themeDescriptions.add(new ThemeDescription(signCell, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
 //        themeDescriptions.add(new ThemeDescription(signCell, 0, new Class[]{TextCheckCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
@@ -2686,98 +2776,128 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         themeDescriptions.add(new ThemeDescription(deleteCell, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
         themeDescriptions.add(new ThemeDescription(deleteCell, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{TextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_text_RedRegular));
         themeDescriptions.add(new ThemeDescription(stickersCell, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
+        themeDescriptions.add(new ThemeDescription(stickersCell, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{TextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
 
+        themeDescriptions.add(new ThemeDescription(stickersInfoCell, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{TextInfoPrivacyCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
+        themeDescriptions.add(new ThemeDescription(stickersInfoCell, 0, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText4));
 
+        themeDescriptions.add(new ThemeDescription(null, 0, null, null, Theme.avatarDrawables, cellDelegate, Theme.key_avatar_text));
+        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundRed));
+        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundOrange));
+        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundViolet));
+        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundGreen));
+        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundCyan));
+        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundBlue));
+        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundPink));
 
+        themeDescriptions.add(new ThemeDescription(undoView, ThemeDescription.FLAG_BACKGROUNDFILTER, null, null, null, null, Theme.key_undo_background));
+        themeDescriptions.add(new ThemeDescription(undoView, 0, new Class[]{UndoView.class}, new String[]{"undoImageView"}, null, null, null, Theme.key_undo_cancelColor));
+        themeDescriptions.add(new ThemeDescription(undoView, 0, new Class[]{UndoView.class}, new String[]{"undoTextView"}, null, null, null, Theme.key_undo_cancelColor));
+        themeDescriptions.add(new ThemeDescription(undoView, 0, new Class[]{UndoView.class}, new String[]{"infoTextView"}, null, null, null, Theme.key_undo_infoColor));
+        themeDescriptions.add(new ThemeDescription(undoView, 0, new Class[]{UndoView.class}, new String[]{"textPaint"}, null, null, null, Theme.key_undo_infoColor));
+        themeDescriptions.add(new ThemeDescription(undoView, 0, new Class[]{UndoView.class}, new String[]{"progressPaint"}, null, null, null, Theme.key_undo_infoColor));
+        themeDescriptions.add(new ThemeDescription(undoView, ThemeDescription.FLAG_IMAGECOLOR, new Class[]{UndoView.class}, new String[]{"leftImageView"}, null, null, null, Theme.key_undo_infoColor));
 
         themeDescriptions.add(new ThemeDescription(reactionsCell, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
+        themeDescriptions.add(new ThemeDescription(reactionsCell, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{TextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+        themeDescriptions.add(new ThemeDescription(reactionsCell, 0, new Class[]{TextCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayIcon));
 
         if (suggestedCell != null) {
             themeDescriptions.add(new ThemeDescription(suggestedCell, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
+            themeDescriptions.add(new ThemeDescription(suggestedCell, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{TextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+            themeDescriptions.add(new ThemeDescription(suggestedCell, 0, new Class[]{TextCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayIcon));
         }
         if (statsAndBoosts != null) {
             themeDescriptions.add(new ThemeDescription(statsAndBoosts, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
+            themeDescriptions.add(new ThemeDescription(statsAndBoosts, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{TextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
+            themeDescriptions.add(new ThemeDescription(statsAndBoosts, 0, new Class[]{TextCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayIcon));
         }
 
         return themeDescriptions;
     }
 
-    private void checkWelcomeMessagesValue() {
-        if (welcomeMessagesCell == null) {
-            return;
-        }
-
-        final String message = getMessagesController().getFirstWelcomeMessageText(-chatId);
-        final CharSequence value;
-        if (info != null && !info.has_welcome_messages && message == null) {
-            value = getString(R.string.WelcomeMessageOff);
-        } else {
-            value = message;
-        }
-
-        welcomeMessagesCell.setTextAndValueAndIcon(getString(R.string.WelcomeMessage), value, R.drawable.menu_welcome_messages, true);
-    }
-
-
     @Override
     public boolean isSupportEdgeToEdge() {
         return true;
     }
-
-    @Nullable
-    @Override
-    protected SectionsScrollView getScrollViewForSimpleGlass() {
-        return scrollView;
-    }
-
     @Override
     public void onInsets(int left, int top, int right, int bottom) {
+        if (linearLayout != null) {
+            linearLayout.setPadding(dp(12), dp(4), dp(12), dp(12) + bottom);
+        }
         if (undoView != null) {
             undoView.setTranslationY(-bottom);
         }
     }
 
-    @Override
-    public void onThemeColorsChanged() {
-        try {
-            super.onThemeColorsChanged();
-            if (descriptionTextView != null) {
-                ThemeBind.cursorColor(descriptionTextView, Theme.key_windowBackgroundWhiteBlackText);
+    // local name override start
+    private boolean canEditBotInfo() {
+        return currentUser != null && currentUser.bot && currentUser.bot_can_edit;
+    }
+
+    private void setBotNameOverride() {
+        if (currentUser == null || nameTextView == null) {
+            return;
+        }
+        String existingOverride = LocalNameHelper.getUserNameOverride(userId);
+        String newName = nameTextView.getText().toString().trim();
+        if (existingOverride != null) {
+            if (newName.equals(existingOverride)) {
+                finishFragment();
+                return;
             }
-            cellDelegateThemeColors();
-    
-        } catch (Exception e) {
-            FileLog.e(e);
+            if (newName.isEmpty()) {
+                LocalNameHelper.clearUserNameOverride(userId);
+                getMessagesController().loadFullUser(currentUser, 0, true);
+                AndroidUtilities.runOnUIThread(() -> getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_NAME), 200);
+                finishFragment();
+                return;
+            }
+        } else {
+            if (newName.isEmpty() || newName.equals(currentUser.first_name)) {
+                finishFragment();
+                return;
+            }
         }
+        LocalNameHelper.setUserNameOverride(userId, newName);
+        currentUser.first_name = newName;
+        currentUser.last_name = "";
+        getMessagesController().putUser(currentUser, false);
+        AndroidUtilities.runOnUIThread(() -> getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_NAME), 200);
+        AndroidUtil.performHapticFeedback();
+        finishFragment();
     }
 
-    private void cellDelegateThemeColors() {
-        if (avatarImage != null) {
-            avatarImage.invalidate();
+    private void setChatNameOverride() {
+        if (currentChat == null || nameTextView == null) {
+            return;
         }
+        String existingOverride = LocalNameHelper.getChatNameOverride(currentChat.id);
+        String newName = nameTextView.getText().toString().trim();
+        if (existingOverride != null) {
+            if (newName.equals(existingOverride)) {
+                finishFragment();
+                return;
+            }
+            if (newName.isEmpty()) {
+                LocalNameHelper.clearChatNameOverride(currentChat.id);
+                getMessagesController().loadFullChat(currentChat.id, 0, true);
+                AndroidUtilities.runOnUIThread(() -> getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_CHAT_NAME), 200);
+                finishFragment();
+                return;
+            }
+        } else {
+            if (newName.isEmpty() || newName.equals(currentChat.title)) {
+                finishFragment();
+                return;
+            }
+        }
+        LocalNameHelper.setChatNameOverride(currentChat.id, newName);
+        currentChat.title = newName;
+        getMessagesController().putChat(currentChat, false);
+        AndroidUtilities.runOnUIThread(() -> getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_CHAT_NAME), 200);
+        AndroidUtil.performHapticFeedback();
+        finishFragment();
     }
-
-    /** theme editor: colors this page shows (former ThemeDescription keys) */
-    @Override
-    public void addThemeColorKeys(HashSet<Integer> keys) {
-        super.addThemeColorKeys(keys);
-        keys.add(Theme.key_windowBackgroundWhiteGrayIcon);
-        keys.add(Theme.key_undo_infoColor);
-        keys.add(Theme.key_undo_cancelColor);
-        keys.add(Theme.key_undo_background);
-        keys.add(Theme.key_avatar_backgroundPink);
-        keys.add(Theme.key_avatar_backgroundBlue);
-        keys.add(Theme.key_avatar_backgroundCyan);
-        keys.add(Theme.key_avatar_backgroundGreen);
-        keys.add(Theme.key_avatar_backgroundViolet);
-        keys.add(Theme.key_avatar_backgroundOrange);
-        keys.add(Theme.key_avatar_backgroundRed);
-        keys.add(Theme.key_avatar_text);
-        keys.add(Theme.key_windowBackgroundWhiteGrayText4);
-        keys.add(Theme.key_windowBackgroundGrayShadow);
-        keys.add(Theme.key_windowBackgroundWhiteGrayText2);
-        keys.add(Theme.key_actionBarDefaultSelector);
-        keys.add(Theme.key_actionBarDefaultTitle);
-        keys.add(Theme.key_actionBarDefaultIcon);
-    }
+    // local name override end
 }

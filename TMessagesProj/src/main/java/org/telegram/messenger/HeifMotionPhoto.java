@@ -1,7 +1,7 @@
 package org.telegram.messenger;
 
-import androidx.media3.extractor.jpeg.MotionPhotoDescription;
-import androidx.media3.extractor.jpeg.XmpMotionPhotoDescriptionParser;
+import com.google.android.exoplayer2.extractor.jpeg.MotionPhotoDescription;
+import com.google.android.exoplayer2.extractor.jpeg.XmpMotionPhotoDescriptionParser;
 
 import java.io.File;
 import java.io.RandomAccessFile;

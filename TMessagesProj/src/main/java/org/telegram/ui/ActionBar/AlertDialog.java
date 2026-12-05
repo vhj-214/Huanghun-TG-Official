@@ -147,62 +147,6 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     private int topHeight = 132;
     private Drawable topDrawable;
     private int topBackgroundColor;
-    private int topBackgroundColorKey = -1;  // >= 0: topBackgroundColor follows theme switches
-    private Theme.ResourcesProvider topBackgroundResourcesProvider;
-
-    /** top image / animation background drawn in a theme key color (resolved with the given provider, like Theme.getColor(key, resourcesProvider)) */
-    public void setTopBackgroundColorKey(int key, Theme.ResourcesProvider resourcesProvider) {
-        topBackgroundColorKey = key;
-        topBackgroundResourcesProvider = resourcesProvider;
-        topBackgroundColor = Theme.getColor(key, resourcesProvider);
-    }
-
-    private static class TopBackgroundDrawable extends Drawable implements Theme.Colorable {
-        private final View view;
-        private final GradientDrawable d;
-        private final int size;
-        private final int key;
-        private final Theme.ResourcesProvider resourcesProvider;
-
-        TopBackgroundDrawable(View view, int color, int size, int key, Theme.ResourcesProvider resourcesProvider) {
-            this.view = view;
-            this.size = size;
-            this.key = key;
-            this.resourcesProvider = resourcesProvider;
-            d = new GradientDrawable();
-            d.setColor(color);
-            d.setCornerRadius(dp(128));
-        }
-
-        @Override
-        public void updateColors() {
-            if (key >= 0) {
-                d.setColor(Theme.getColor(key, resourcesProvider));
-                invalidateSelf();
-            }
-        }
-
-        @Override
-        public void draw(@NonNull Canvas canvas) {
-            d.setBounds((int) ((view.getWidth() - size) / 2f), (int) ((view.getHeight() - size) / 2f), (int) ((view.getWidth() + size) / 2f), (int) ((view.getHeight() + size) / 2f));
-            d.draw(canvas);
-        }
-
-        @Override
-        public void setAlpha(int alpha) {
-            d.setAlpha(alpha);
-        }
-
-        @Override
-        public void setColorFilter(@Nullable ColorFilter colorFilter) {
-            d.setColorFilter(colorFilter);
-        }
-
-        @Override
-        public int getOpacity() {
-            return d.getOpacity();
-        }
-    }
     private int progressViewStyle;
     private int currentProgress;
 
@@ -247,8 +191,6 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     private boolean focusable;
 
     private boolean verticalButtons;
-    private boolean twoRowsButtonsWhenNeeded;
-    private boolean buttonsInTwoRows;
 
     private Runnable dismissRunnable = this::dismiss;
     private Runnable showRunnable = () -> {
@@ -289,7 +231,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     public void redPositive() {
         TextView button = (TextView) getButton(DialogInterface.BUTTON_POSITIVE);
         if (button != null) {
-            ThemeBind.textColor(button, Theme.key_text_RedBold, themedColors);
+            button.setTextColor(getThemedColor(Theme.key_text_RedBold));
         }
     }
 
@@ -303,12 +245,12 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
             super(context);
             this.resourcesProvider = resourcesProvider;
 
-            ThemeBind.selectorBackground(this, Theme.createSelectorDrawable(getThemedColor(Theme.key_dialogButtonSelector), 2), null, ThemeBind.of(Theme.key_dialogButtonSelector), resourcesProvider);
+            setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_dialogButtonSelector), 2));
             setPadding(dp(23), 0, dp(23), 0);
 
             imageView = new ImageView(context);
             imageView.setScaleType(ImageView.ScaleType.CENTER);
-            ThemeBind.colorFilter(imageView, Theme.key_dialogIcon, resourcesProvider, PorterDuff.Mode.MULTIPLY);
+            imageView.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_dialogIcon), PorterDuff.Mode.MULTIPLY));
             addView(imageView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 40, Gravity.CENTER_VERTICAL | (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT)));
 
             textView = new TextView(context);
@@ -316,7 +258,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
             textView.setSingleLine(true);
             textView.setGravity(Gravity.CENTER_HORIZONTAL);
             textView.setEllipsize(TextUtils.TruncateAt.END);
-            ThemeBind.textColor(textView, Theme.key_dialogTextBlack, resourcesProvider);
+            textView.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
             textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
             addView(textView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL));
         }
@@ -354,21 +296,32 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     public AlertDialog(Context context, int progressStyle) {
         this(context, progressStyle, null);
     }
-    
+
     public AlertDialog(Context context, int progressStyle, Theme.ResourcesProvider resourcesProvider) {
         super(context, R.style.TransparentDialog);
         this.resourcesProvider = resourcesProvider;
 
         progressViewStyle = progressStyle;
-        backgroundColor = getThemedColor(backgroundColorKey = Theme.key_dialogBackground);
+        backgroundColor = getThemedColor(Theme.key_dialogBackground);
         final boolean isDark = AndroidUtilities.computePerceivedBrightness(backgroundColor) < 0.721f;
+        // Huanghun iOS 液态水晶：弹窗原本只在深色主题启用模糊玻璃，浅色主题
+        // 是一块实心白板。开启液态玻璃后深浅色都走玻璃路径。
+        final boolean huanghunLiquidGlass = org.telegram.ui.Components.blur3.HuanghunLiquidGlass.isEnabled();
         blurredNativeBackground = supportsNativeBlur() && progressViewStyle == ALERT_TYPE_MESSAGE;
-        blurredBackground = (blurredNativeBackground || !supportsNativeBlur() && SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_HIGH && LiteMode.isEnabled(LiteMode.FLAG_CHAT_BLUR)) && isDark;
+        blurredBackground = huanghunLiquidGlass
+                || ((blurredNativeBackground || !supportsNativeBlur() && SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_HIGH && LiteMode.isEnabled(LiteMode.FLAG_CHAT_BLUR)) && isDark);
+        // 底板颜色本身已经在 Theme.getColor(key_dialogBackground) 里降到了
+        // 厚玻璃档（0.72 / 0.82），这里不再二次乘透明度 —— 两道衰减叠加会
+        // 让弹窗淡到看不清文字。下面只调 blurOpacity 控制最终观感。
 
         backgroundPaddings = new Rect();
         if (progressStyle != ALERT_TYPE_SPINNER || blurredBackground) {
             shadowDrawable = context.getResources().getDrawable(R.drawable.popup_fixed_alert4).mutate();
             blurOpacity = progressStyle == ALERT_TYPE_SPINNER ? 0.55f : (isDark ? 0.80f : 0.985f);
+            if (huanghunLiquidGlass && progressStyle != ALERT_TYPE_SPINNER) {
+                // 浅色模式原本 0.985 几乎等于实心。降到 0.50 才能看到水晶质感。
+                blurOpacity = isDark ? 0.62f : 0.50f;
+            }
             shadowDrawable.setColorFilter(new PorterDuffColorFilter(backgroundColor, PorterDuff.Mode.MULTIPLY));
             shadowDrawable.getPadding(backgroundPaddings);
         }
@@ -398,14 +351,9 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         withCancelDialog = enable;
     }
 
-    public class AlertDialogView extends LinearLayout implements Theme.Colorable {
+    public class AlertDialogView extends LinearLayout {
         public AlertDialogView(Context context) {
             super(context);
-        }
-
-        @Override
-        public void updateColors() {
-            updateThemeColors();
         }
 
         private boolean inLayout;
@@ -562,20 +510,10 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                             maxWidth = dp(356);
                         }
 
-                        final int dialogWidth = Math.min(maxWidth, calculatedWidth) + backgroundPaddings.left + backgroundPaddings.right;
-                        if (needStarsBalance) {
-                            // the window is fullscreen here: resize the dialog inside it instead of the window
-                            final ViewGroup.LayoutParams lp = getLayoutParams();
-                            if (lp != null && lp.width != dialogWidth) {
-                                lp.width = dialogWidth;
-                                requestLayout();
-                            }
-                            return;
-                        }
                         Window window = getWindow();
                         WindowManager.LayoutParams params = new WindowManager.LayoutParams();
                         params.copyFrom(window.getAttributes());
-                        params.width = dialogWidth;
+                        params.width = Math.min(maxWidth, calculatedWidth) + backgroundPaddings.left + backgroundPaddings.right;
                         try {
                             window.setAttributes(params);
                         } catch (Throwable e) {
@@ -690,21 +628,6 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     }
 
     private boolean needStarsBalance;
-
-    private int getDialogWidth() {
-        final int calculatedWidth = AndroidUtilities.displaySize.x - dp(48) - additioanalHorizontalPadding * 2;
-        int maxWidth;
-        if (AndroidUtilities.isTablet()) {
-            if (AndroidUtilities.isSmallTablet()) {
-                maxWidth = dp(446);
-            } else {
-                maxWidth = dp(496);
-            }
-        } else {
-            maxWidth = dp(356);
-        }
-        return Math.min(maxWidth, calculatedWidth) + backgroundPaddings.left + backgroundPaddings.right;
-    }
     public AlertDialog setShowStarsBalance(boolean show) {
         needStarsBalance = show;
         return this;
@@ -723,76 +646,6 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     private BalanceCloud starsBalanceCloud;
 
     private AlertDialogView containerView;
-
-    private int backgroundColorKey = -1;
-
-    // re-applies theme colors that are not ThemeBind bindings (called on theme color updates through AlertDialogView)
-    // Lottie layers colored with the top background color follow its key (setTopBackgroundColorKey)
-    private int topLayerThemedColor;
-
-    private void updateTopAnimationLayerColors() {
-        if (topBackgroundColorKey < 0 || topAnimationLayerColors == null || topImageView == null || topImageView.getAnimatedDrawable() == null) {
-            return;
-        }
-        final int color = Theme.getColor(topBackgroundColorKey, topBackgroundResourcesProvider);
-        if (color == topLayerThemedColor) {
-            return;
-        }
-        final RLottieDrawable drawable = topImageView.getAnimatedDrawable();
-        for (Map.Entry<String, Integer> en : topAnimationLayerColors.entrySet()) {
-            if (en.getValue() != null && en.getValue() == topLayerThemedColor) {
-                en.setValue(color);
-                drawable.setLayerColor(en.getKey(), color);
-            }
-        }
-        topLayerThemedColor = color;
-    }
-
-    private int lastScrollGlowColor, lastTitleTextColor, lastMessageTextColor;
-
-    private void updateThemeColors() {
-        try {
-            updateTopAnimationLayerColors();
-            if (backgroundColorKey >= 0) {
-                final int color = getThemedColor(backgroundColorKey);
-                if (color != backgroundColor) {
-                    backgroundColor = color;
-                    if (shadowDrawable != null) {
-                        shadowDrawable.setColorFilter(new PorterDuffColorFilter(backgroundColor, PorterDuff.Mode.MULTIPLY));
-                    }
-                    if (progressViewContainer != null && progressViewContainer.getBackground() instanceof ShapeDrawable) {
-                        Theme.setDrawableColor(progressViewContainer.getBackground(), backgroundColor);
-                    }
-                    if (containerView != null) {
-                        containerView.invalidate();
-                    }
-                }
-            }
-            if (lineProgressView != null) {
-                lineProgressView.setProgressColor(getThemedColor(Theme.key_dialogLineProgress));
-                lineProgressView.setBackColor(getThemedColor(Theme.key_dialogLineProgressBackground));
-                lineProgressView.invalidate();
-            }
-            if (contentScrollView != null) {
-                final int glow = getThemedColor(Theme.key_dialogScrollGlow);
-                if (glow != lastScrollGlowColor) {
-                    lastScrollGlowColor = glow;
-                    AndroidUtilities.setScrollViewEdgeEffectColor(contentScrollView, glow);
-                }
-            }
-            if (!customTextColor) {
-                // only while the view still shows the color applied here (callers may recolor via getMessageTextView())
-                if (titleTextView != null && titleTextView.getCurrentTextColor() == lastTitleTextColor) {
-                    titleTextView.setTextColor(lastTitleTextColor = getThemedColor(Theme.key_dialogTextBlack));
-                }
-                if (messageTextView != null && messageTextView.getCurrentTextColor() == lastMessageTextColor) {
-                    messageTextView.setTextColor(lastMessageTextColor = getThemedColor(topAnimationIsNew ? Theme.key_windowBackgroundWhiteGrayText : Theme.key_dialogTextBlack));
-                }
-            }
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-    }
     public AlertDialogView getContainerView() {
         return containerView;
     }
@@ -889,16 +742,39 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                     for (Map.Entry<String, Integer> en : topAnimationLayerColors.entrySet()) {
                         drawable.setLayerColor(en.getKey(), en.getValue());
                     }
-                    topLayerThemedColor = topBackgroundColor;
                 }
                 topImageView.playAnimation();
             }
             topImageView.setScaleType(ImageView.ScaleType.CENTER);
             if (topAnimationIsNew) {
-                topImageView.setBackground(new TopBackgroundDrawable(topImageView, topBackgroundColor, topAnimationSize + dp(52), topBackgroundColorKey, topBackgroundResourcesProvider));
+                GradientDrawable d = new GradientDrawable();
+                d.setColor(topBackgroundColor);
+                d.setCornerRadius(dp(128));
+                topImageView.setBackground(new Drawable() {
+                    int size = topAnimationSize + dp(52);
+
+                    @Override
+                    public void draw(@NonNull Canvas canvas) {
+                        d.setBounds((int) ((topImageView.getWidth() - size) / 2f), (int) ((topImageView.getHeight() - size) / 2f), (int) ((topImageView.getWidth() + size) / 2f), (int) ((topImageView.getHeight() + size) / 2f));
+                        d.draw(canvas);
+                    }
+
+                    @Override
+                    public void setAlpha(int alpha) {
+                        d.setAlpha(alpha);
+                    }
+
+                    @Override
+                    public void setColorFilter(@Nullable ColorFilter colorFilter) {
+                        d.setColorFilter(colorFilter);
+                    }
+
+                    @Override
+                    public int getOpacity() {
+                        return d.getOpacity();
+                    }
+                });
                 topHeight = 92;
-            } else if (topBackgroundColorKey >= 0) {
-                ThemeBind.fillBackground(topImageView, Theme.createRoundRectDrawable(dp(10), 0, topBackgroundColor), ThemeBind.of(topBackgroundColorKey), topBackgroundResourcesProvider);
             } else {
                 topImageView.setBackground(Theme.createRoundRectDrawable(dp(10), 0, topBackgroundColor));
             }
@@ -922,7 +798,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
             NotificationCenter.listenEmojiLoading(titleTextView);
             titleTextView.cacheType = AnimatedEmojiDrawable.CACHE_TYPE_ALERT_PREVIEW;
             titleTextView.setText(title);
-            titleTextView.setTextColor(lastTitleTextColor = getThemedColor(Theme.key_dialogTextBlack)); // re-applied in updateThemeColors unless customTextColor
+            titleTextView.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
             titleTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
             titleTextView.setTypeface(AndroidUtilities.bold());
             titleTextView.setGravity((topAnimationIsNew ? Gravity.CENTER_HORIZONTAL : LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
@@ -932,7 +808,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         if (secondTitle != null && title != null) {
             secondTitleTextView = new TextView(getContext());
             secondTitleTextView.setText(secondTitle);
-            ThemeBind.textColor(secondTitleTextView, Theme.key_dialogTextGray3, themedColors);
+            secondTitleTextView.setTextColor(getThemedColor(Theme.key_dialogTextGray3));
             secondTitleTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
             secondTitleTextView.setGravity((LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.TOP);
             titleContainer.addView(secondTitleTextView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.TOP, 0, 21, 0, 0));
@@ -941,7 +817,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         if (subtitle != null) {
             subtitleTextView = new TextView(getContext());
             subtitleTextView.setText(subtitle);
-            ThemeBind.textColor(subtitleTextView, Theme.key_dialogIcon, themedColors);
+            subtitleTextView.setTextColor(getThemedColor(Theme.key_dialogIcon));
             subtitleTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
             subtitleTextView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
             containerView.addView(subtitleTextView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, 24, 0, 24, items != null ? 14 : 10));
@@ -981,16 +857,18 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
 
         messageTextView = new EffectsTextView(getContext());
         NotificationCenter.listenEmojiLoading(messageTextView);
-        messageTextView.setTextColor(lastMessageTextColor = getThemedColor(topAnimationIsNew ? Theme.key_windowBackgroundWhiteGrayText : Theme.key_dialogTextBlack)); // re-applied in updateThemeColors unless customTextColor
+        messageTextView.setTextColor(getThemedColor(topAnimationIsNew ? Theme.key_windowBackgroundWhiteGrayText : Theme.key_dialogTextBlack));
         messageTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
         messageTextView.setMovementMethod(new AndroidUtilities.LinkMovementMethodMy());
-        ThemeBind.linkTextColor(messageTextView, Theme.key_dialogTextLink, themedColors);
+        messageTextView.setLinkTextColor(getThemedColor(Theme.key_dialogTextLink));
         if (!messageTextViewClickable) {
             messageTextView.setClickable(false);
             messageTextView.setEnabled(false);
         }
         messageTextView.setGravity((topAnimationIsNew ? Gravity.CENTER_HORIZONTAL : LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
         if (progressViewStyle == ALERT_TYPE_LOADING) {
+            setCanceledOnTouchOutside(false);
+            setCancelable(false);
             containerView.addView(messageTextView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, 24, title == null ? 19 : 0, 24, 20));
 
             lineProgressView = new LineProgressView(getContext());
@@ -1002,7 +880,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
             lineProgressViewPercent = new TextView(getContext());
             lineProgressViewPercent.setTypeface(AndroidUtilities.bold());
             lineProgressViewPercent.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
-            ThemeBind.textColor(lineProgressViewPercent, Theme.key_dialogTextGray2, themedColors);
+            lineProgressViewPercent.setTextColor(getThemedColor(Theme.key_dialogTextGray2));
             lineProgressViewPercent.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
             containerView.addView(lineProgressViewPercent, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, 23, 4, 23, 24));
             updateLineProgressTextView();
@@ -1011,7 +889,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
             setCancelable(false);
 
             progressViewContainer = new FrameLayout(getContext());
-            backgroundColor = getThemedColor(backgroundColorKey = Theme.key_dialog_inlineProgressBackground);
+            backgroundColor = getThemedColor(Theme.key_dialog_inlineProgressBackground);
             if (!(blurredBackground && !blurredNativeBackground)) {
                 progressViewContainer.setBackgroundDrawable(Theme.createRoundRectDrawable(dp(18), backgroundColor));
             }
@@ -1085,13 +963,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                     buttonsWidth += paint.measureText(neutralButtonText, 0, neutralButtonText.length()) + dp(12 + 12);
                 }
                 if (buttonsWidth > AndroidUtilities.displaySize.x - dp(64)) {
-                    if (twoRowsButtonsWhenNeeded
-                            && positiveButtonText != null && negativeButtonText != null
-                            && negative2ButtonText != null && neutralButtonText != null) {
-                        buttonsInTwoRows = true;
-                    } else {
-                        verticalButtons = true;
-                    }
+                    verticalButtons = true;
                 }
             }
             if (verticalButtons) {
@@ -1105,24 +977,6 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                         int count = getChildCount();
                         View positiveButton = null;
                         int width = right - left;
-                        if (buttonsInTwoRows) {
-                            final View change = findViewWithTag(BUTTON_NEUTRAL);
-                            final View delete = findViewWithTag(BUTTON_NEGATIVE_2);
-                            final View cancel = findViewWithTag(BUTTON_NEGATIVE);
-                            final View ok = findViewWithTag(BUTTON_POSITIVE);
-                            final int start = getPaddingLeft();
-                            final int end = width - getPaddingRight();
-                            final int columnWidth = Math.max(0, (end - start - dp(8)) / 2);
-                            final int firstX = LocaleController.isRTL ? end - columnWidth : start;
-                            final int secondX = LocaleController.isRTL ? start : end - columnWidth;
-                            final int firstY = getPaddingTop();
-                            final int secondY = firstY + dp(44);
-                            if (change != null) change.layout(firstX, firstY, firstX + columnWidth, firstY + dp(40));
-                            if (delete != null) delete.layout(secondX, firstY, secondX + columnWidth, firstY + dp(40));
-                            if (cancel != null) cancel.layout(firstX, secondY, firstX + columnWidth, secondY + dp(40));
-                            if (ok != null) ok.layout(secondX, secondY, secondX + columnWidth, secondY + dp(40));
-                            return;
-                        }
                         for (int a = 0; a < count; a++) {
                             View child = getChildAt(a);
                             Integer tag = (Integer) child.getTag();
@@ -1134,7 +988,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                                     } else {
                                         child.layout(width - getPaddingRight() - child.getMeasuredWidth(), getPaddingTop(), width - getPaddingRight(), getPaddingTop() + child.getMeasuredHeight());
                                     }
-                                } else if (tag == Dialog.BUTTON_NEGATIVE) {
+                                } else if (tag == Dialog.BUTTON_NEGATIVE || tag == AlertDialog.BUTTON_NEGATIVE_2) {
                                     if (LocaleController.isRTL) {
                                         int x = getPaddingLeft();
                                         if (positiveButton != null) {
@@ -1146,19 +1000,6 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                                         if (positiveButton != null) {
                                             x -= positiveButton.getMeasuredWidth() + dp(8);
                                         }
-                                        child.layout(x, getPaddingTop(), x + child.getMeasuredWidth(), getPaddingTop() + child.getMeasuredHeight());
-                                    }
-                                } else if (tag == AlertDialog.BUTTON_NEGATIVE_2) {
-                                    final View neutral = findViewWithTag(Dialog.BUTTON_NEUTRAL);
-                                    if (LocaleController.isRTL) {
-                                        final int x = neutral == null
-                                            ? width - getPaddingRight() - child.getMeasuredWidth()
-                                            : neutral.getLeft() - dp(8) - child.getMeasuredWidth();
-                                        child.layout(x, getPaddingTop(), x + child.getMeasuredWidth(), getPaddingTop() + child.getMeasuredHeight());
-                                    } else {
-                                        final int x = neutral == null
-                                            ? getPaddingLeft()
-                                            : neutral.getRight() + dp(8);
                                         child.layout(x, getPaddingTop(), x + child.getMeasuredWidth(), getPaddingTop() + child.getMeasuredHeight());
                                     }
                                 } else if (tag == Dialog.BUTTON_NEUTRAL) {
@@ -1191,18 +1032,6 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                         int totalWidth = 0;
                         int availableWidth = getMeasuredWidth() - getPaddingLeft() - getPaddingRight();
                         int count = getChildCount();
-                        if (buttonsInTwoRows) {
-                            final int childWidth = Math.max(0, (availableWidth - dp(8)) / 2);
-                            for (int a = 0; a < count; a++) {
-                                final View child = getChildAt(a);
-                                if (child.getTag() != null) {
-                                    child.measure(
-                                        MeasureSpec.makeMeasureSpec(childWidth, MeasureSpec.EXACTLY),
-                                        MeasureSpec.makeMeasureSpec(dp(40), MeasureSpec.EXACTLY));
-                                }
-                            }
-                            return;
-                        }
                         for (int a = 0; a < count; a++) {
                             View child = getChildAt(a);
                             if (child instanceof TextView && child.getTag() != null) {
@@ -1236,8 +1065,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
             } else {
                 buttonsLayout.setPadding(dp(8), dp(8), dp(8), dp(8));
             }
-            containerView.addView(buttonsLayout, LayoutHelper.createLinear(
-                LayoutHelper.MATCH_PARENT, buttonsInTwoRows ? 96 : 52));
+            containerView.addView(buttonsLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 52));
             if (topAnimationIsNew) {
                 buttonsLayout.setTranslationY(-dp(8));
             }
@@ -1259,7 +1087,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                 textView.setMinWidth(dp(64));
                 textView.setTag(Dialog.BUTTON_POSITIVE);
                 textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-                ThemeBind.textColor(textView, dialogButtonColorKey, themedColors);
+                textView.setTextColor(getThemedColor(dialogButtonColorKey));
                 textView.setGravity(Gravity.CENTER);
                 textView.setTypeface(AndroidUtilities.bold());
                 textView.setText(positiveButtonText);
@@ -1298,7 +1126,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                 textView.setMinWidth(dp(64));
                 textView.setTag(Dialog.BUTTON_NEGATIVE);
                 textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-                ThemeBind.textColor(textView, dialogButtonColorKey, themedColors);
+                textView.setTextColor(getThemedColor(dialogButtonColorKey));
                 textView.setGravity(Gravity.CENTER);
                 textView.setTypeface(AndroidUtilities.bold());
                 textView.setEllipsize(TextUtils.TruncateAt.END);
@@ -1339,7 +1167,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                 textView.setMinWidth(dp(64));
                 textView.setTag(Dialog.BUTTON_NEUTRAL);
                 textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-                ThemeBind.textColor(textView, dialogButtonColorKey, themedColors);
+                textView.setTextColor(getThemedColor(dialogButtonColorKey));
                 textView.setGravity(Gravity.CENTER);
                 textView.setTypeface(AndroidUtilities.bold());
                 textView.setEllipsize(TextUtils.TruncateAt.END);
@@ -1374,24 +1202,24 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                     @Override
                     public void setTextColor(int color) {
                         super.setTextColor(color);
-                        setBackgroundDrawable(Theme.getRoundRectSelectorDrawable(dp(20), color));
+                        setBackgroundDrawable(Theme.getRoundRectSelectorDrawable(dp(6), color));
                     }
                 };
                 textView.setMinWidth(dp(64));
                 textView.setTag(AlertDialog.BUTTON_NEGATIVE_2);
                 textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-                ThemeBind.textColor(textView, dialogButtonColorKey, themedColors);
+                textView.setTextColor(getThemedColor(dialogButtonColorKey));
                 textView.setGravity(Gravity.CENTER);
                 textView.setTypeface(AndroidUtilities.bold());
                 textView.setEllipsize(TextUtils.TruncateAt.END);
                 textView.setSingleLine(true);
                 textView.setText(negative2ButtonText.toString());
-                textView.setBackground(Theme.getRoundRectSelectorDrawable(dp(20), getThemedColor(dialogButtonColorKey)));
+                textView.setBackground(Theme.getRoundRectSelectorDrawable(dp(6), getThemedColor(dialogButtonColorKey)));
                 textView.setPadding(dp(12), 0, dp(12), 0);
                 if (verticalButtons) {
-                    buttonsLayout.addView(textView, 0, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 40, Gravity.FILL_HORIZONTAL));
+                    buttonsLayout.addView(textView, 0, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 36, Gravity.FILL_HORIZONTAL));
                 } else {
-                    buttonsLayout.addView(textView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 40, Gravity.TOP | Gravity.RIGHT));
+                    buttonsLayout.addView(textView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 36, Gravity.TOP | Gravity.RIGHT));
                 }
                 textView.setOnClickListener(v -> {
                     if (textView.isLoading()) return;
@@ -1415,13 +1243,9 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         WindowManager.LayoutParams params = new WindowManager.LayoutParams();
         params.copyFrom(window.getAttributes());
         if (needStarsBalance) {
-            // a fixed fullscreen frame: with WRAP_CONTENT the window was resized after the first layout
-            // (see the width check in AlertDialogView.onMeasure) and the system animated it moving to the center
-            params.width = WindowManager.LayoutParams.MATCH_PARENT;
+//            params.width = WindowManager.LayoutParams.MATCH_PARENT;
             params.height = WindowManager.LayoutParams.MATCH_PARENT;
             params.flags |= WindowManager.LayoutParams.FLAG_FULLSCREEN;
-            lastScreenWidth = AndroidUtilities.displaySize.x;
-            containerView.getLayoutParams().width = getDialogWidth();
 
             window.setWindowAnimations(R.style.DialogNoAnimation);
         } else if (progressViewStyle == ALERT_TYPE_SPINNER) {
@@ -1436,7 +1260,19 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
             }
 
             lastScreenWidth = AndroidUtilities.displaySize.x;
-            params.width = getDialogWidth();
+            final int calculatedWidth = AndroidUtilities.displaySize.x - dp(48) - additioanalHorizontalPadding * 2;
+            int maxWidth;
+            if (AndroidUtilities.isTablet()) {
+                if (AndroidUtilities.isSmallTablet()) {
+                    maxWidth = dp(446);
+                } else {
+                    maxWidth = dp(496);
+                }
+            } else {
+                maxWidth = dp(356);
+            }
+
+            params.width = Math.min(maxWidth, calculatedWidth) + backgroundPaddings.left + backgroundPaddings.right;
         }
         if (customView == null || !checkFocusable || !canTextInput(customView)) {
             params.flags |= WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
@@ -1515,7 +1351,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         inflateContent(true);
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.emojiLoaded);
     }
 
     @Override
@@ -1544,17 +1380,13 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     }
 
     public void setBackgroundColor(int color) {
-        backgroundColorKey = -1;
         backgroundColor = color;
         if (shadowDrawable != null) {
             shadowDrawable.setColorFilter(new PorterDuffColorFilter(backgroundColor, PorterDuff.Mode.MULTIPLY));
         }
     }
 
-    private boolean customTextColor;
-
     public void setTextColor(int color) {
-        customTextColor = true;
         if (titleTextView != null) {
             titleTextView.setTextColor(color);
         }
@@ -1707,7 +1539,9 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         }
         if (dismissed) return;
         dismissed = true;
-        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
+        try {
+            NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
+        } catch (Throwable ignore) {}
         if (onDismissListener != null) {
             onDismissListener.onDismiss(this);
         }
@@ -1737,7 +1571,6 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     public void setTopImage(int resId, int backgroundColor) {
         topResId = resId;
         topBackgroundColor = backgroundColor;
-        topBackgroundColorKey = -1;
     }
 
     public void setTopAnimation(int resId, int backgroundColor) {
@@ -1747,7 +1580,6 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         topAnimationId = resId;
         topAnimationSize = size;
         topBackgroundColor = backgroundColor;
-        topBackgroundColorKey = -1;
     }
 
     public void setTopHeight(int value) {
@@ -1757,7 +1589,6 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     public void setTopImage(Drawable drawable, int backgroundColor) {
         topDrawable = drawable;
         topBackgroundColor = backgroundColor;
-        topBackgroundColorKey = -1;
     }
 
     public void setTitle(CharSequence text) {
@@ -1877,19 +1708,6 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         return Theme.getColor(key, resourcesProvider);
     }
 
-    /**
-     * Theme provider for ThemeBind bindings that resolves through getThemedColor() (subclasses override it). A named
-     * class held by this dialog (not a lambda): bindings keep it weakly, so it lives exactly as long as the dialog.
-     */
-    private final Theme.ResourcesProvider themedColors = new ThemedColors();
-
-    private class ThemedColors implements Theme.ResourcesProvider {
-        @Override
-        public int getColor(int key) {
-            return getThemedColor(key);
-        }
-    }
-
     public void showDelayed(long delay) {
         AndroidUtilities.cancelRunOnUIThread(showRunnable);
         AndroidUtilities.runOnUIThread(showRunnable, delay);
@@ -1903,14 +1721,11 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         return buttonsLayout;
     }
 
-    public void makeRed(int btn) {
-        TextView button = (TextView) getButton(btn);
-        if (button != null) {
-            ThemeBind.textColor(button, Theme.key_text_RedBold, themedColors);
-        }
-    }
-
     public static class Builder {
+
+        public Builder setTopBackgroundColorKey(int key, Theme.ResourcesProvider resourcesProvider) {
+            return this;
+        }
 
         private AlertDialog alertDialog;
 
@@ -1920,6 +1735,10 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
 
         public Builder(Context context) {
             this(context, null);
+        }
+
+        public Builder(Context context, int progressViewStyle) {
+            alertDialog = new AlertDialog(context, progressViewStyle, null);
         }
 
         public Builder(Context context, Theme.ResourcesProvider resourcesProvider) {
@@ -1944,11 +1763,6 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
 
         public Builder forceVerticalButtons() {
             alertDialog.verticalButtons = true;
-            return this;
-        }
-
-        public Builder twoRowsButtonsWhenNeeded() {
-            alertDialog.twoRowsButtonsWhenNeeded = true;
             return this;
         }
 
@@ -2009,13 +1823,6 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         public Builder setTopImage(int resId, int backgroundColor) {
             alertDialog.topResId = resId;
             alertDialog.topBackgroundColor = backgroundColor;
-            alertDialog.topBackgroundColorKey = -1;
-            return this;
-        }
-
-        /** see {@link AlertDialog#setTopBackgroundColorKey} */
-        public Builder setTopBackgroundColorKey(int key, Theme.ResourcesProvider resourcesProvider) {
-            alertDialog.setTopBackgroundColorKey(key, resourcesProvider);
             return this;
         }
 
@@ -2038,7 +1845,6 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
             alertDialog.topAnimationSize = size;
             alertDialog.topAnimationAutoRepeat = autoRepeat;
             alertDialog.topBackgroundColor = backgroundColor;
-            alertDialog.topBackgroundColorKey = -1;
             alertDialog.topAnimationLayerColors = layerColors;
             return this;
         }
@@ -2055,12 +1861,11 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         public Builder setTopImage(Drawable drawable, int backgroundColor) {
             alertDialog.topDrawable = drawable;
             alertDialog.topBackgroundColor = backgroundColor;
-            alertDialog.topBackgroundColorKey = -1;
             return this;
         }
 
         public Builder setMessage(CharSequence message) {
-            alertDialog.message = message;
+            alertDialog.message = message instanceof  String ? AndroidUtilities.replaceTags((String) message) : message;
             return this;
         }
 
@@ -2140,7 +1945,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                 if (!red[i]) continue;
                 TextView button = (TextView) alertDialog.getButton(-(i + 1));
                 if (button != null) {
-                    ThemeBind.textColor(button, Theme.key_text_RedBold, alertDialog.themedColors);
+                    button.setTextColor(alertDialog.getThemedColor(Theme.key_text_RedBold));
                 }
             }
             return alertDialog;
@@ -2202,5 +2007,8 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
             alertDialog.customMaxHeight = true;
             return this;
         }
+    }
+
+    public void setTopBackgroundColorKey(int key, Theme.ResourcesProvider resourcesProvider) {
     }
 }

@@ -11,6 +11,7 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -26,7 +27,6 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ShapeDrawable;
 import android.hardware.Camera;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -47,7 +47,6 @@ import android.view.WindowManager;
 import android.widget.ImageView;
 import android.widget.TextView;
 
-import androidx.annotation.Nullable;
 import androidx.core.graphics.ColorUtils;
 import androidx.dynamicanimation.animation.FloatValueHolder;
 import androidx.dynamicanimation.animation.SpringAnimation;
@@ -84,8 +83,8 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
+import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.AnimationProperties;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
@@ -96,11 +95,9 @@ import org.telegram.ui.Components.URLSpanNoUnderline;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.HashSet;
 
 public class CameraScanActivity extends BaseFragment {
 
-    private @Nullable OrientationController.Request portraitRequest;
     private TextView titleTextView;
     private TextView descriptionText;
     private CameraView cameraView;
@@ -153,6 +150,8 @@ public class CameraScanActivity extends BaseFragment {
     private BarcodeDetector visionQrReader = null;
 
     private boolean needGalleryButton;
+    private boolean openGalleryOnStart;
+    private boolean openGalleryAfterPermissionGrant;
 
     private int currentType;
 
@@ -182,10 +181,21 @@ public class CameraScanActivity extends BaseFragment {
     }
 
     public static BottomSheet showAsSheet(BaseFragment parentFragment, boolean gallery, int type, CameraScanActivityDelegate cameraDelegate) {
-        return showAsSheet(parentFragment.getParentActivity(), gallery, type, cameraDelegate);
+        return showAsSheet(parentFragment, gallery, false, type, cameraDelegate);
+    }
+
+    public static BottomSheet showAsSheet(BaseFragment parentFragment, boolean gallery, boolean openGalleryOnStart, int type, CameraScanActivityDelegate cameraDelegate) {
+        if (parentFragment == null) {
+            return null;
+        }
+        return showAsSheet(parentFragment.getParentActivity(), gallery, openGalleryOnStart, type, cameraDelegate);
     }
 
     public static BottomSheet showAsSheet(Activity parentActivity, boolean gallery, int type, CameraScanActivityDelegate cameraDelegate) {
+        return showAsSheet(parentActivity, gallery, false, type, cameraDelegate);
+    }
+
+    public static BottomSheet showAsSheet(Activity parentActivity, boolean gallery, boolean openGalleryOnStart, int type, CameraScanActivityDelegate cameraDelegate) {
         if (parentActivity == null) {
             return null;
         }
@@ -208,6 +218,7 @@ public class CameraScanActivity extends BaseFragment {
                 };
                 fragment.shownAsBottomSheet = true;
                 fragment.needGalleryButton = gallery;
+                fragment.openGalleryOnStart = openGalleryOnStart;
                 actionBarLayout[0].addFragmentToStack(fragment);
                 actionBarLayout[0].showLastFragment();
                 actionBarLayout[0].getView().setPadding(backgroundPaddingLeft, 0, backgroundPaddingLeft, 0);
@@ -278,10 +289,7 @@ public class CameraScanActivity extends BaseFragment {
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
         destroy(false, null);
-        if (portraitRequest != null) {
-            portraitRequest.release();
-            portraitRequest = null;
-        }
+        AndroidUtilities.unlockOrientation(getParentActivity());
         if (visionQrReader != null) {
             visionQrReader.release();
         }
@@ -294,12 +302,7 @@ public class CameraScanActivity extends BaseFragment {
             actionBar.setItemsColor(0xffffffff, false);
             actionBar.setItemsBackgroundColor(0xffffffff, false);
             actionBar.setTitleColor(0xffffffff);
-        } else if (currentType == TYPE_MRZ) {
-            ThemeBind.actionBarItemsColor(actionBar, Theme.key_windowBackgroundWhiteGrayText2, false);
-            ThemeBind.actionBarItemsBackgroundColor(actionBar, Theme.key_actionBarWhiteSelector, false);
-            ThemeBind.actionBarTitleColor(actionBar, Theme.key_actionBarDefaultTitle);
         } else {
-            // overwritten with fixed white below (camera backdrop): no theme binding
             actionBar.setItemsColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2), false);
             actionBar.setItemsBackgroundColor(Theme.getColor(Theme.key_actionBarWhiteSelector), false);
             actionBar.setTitleColor(Theme.getColor(Theme.key_actionBarDefaultTitle));
@@ -502,8 +505,8 @@ public class CameraScanActivity extends BaseFragment {
         }
 
         if (currentType == TYPE_MRZ) {
-            ThemeBind.backgroundColor(actionBar, Theme.key_windowBackgroundWhite);
-            ThemeBind.backgroundColor(fragmentView, Theme.key_windowBackgroundWhite);
+            actionBar.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+            fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
         } else {
             actionBar.setBackgroundDrawable(null);
             actionBar.setAddToContainer(false);
@@ -607,11 +610,7 @@ public class CameraScanActivity extends BaseFragment {
         viewGroup.addView(titleTextView);
 
         descriptionText = new TextView(context);
-        if (currentType == TYPE_QR_WEB_BOT) {
-            descriptionText.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText6)); // overwritten with fixed white below
-        } else {
-            ThemeBind.textColor(descriptionText, Theme.key_windowBackgroundWhiteGrayText6);
-        }
+        descriptionText.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText6));
         descriptionText.setGravity(Gravity.CENTER_HORIZONTAL);
         descriptionText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
         viewGroup.addView(descriptionText);
@@ -624,7 +623,7 @@ public class CameraScanActivity extends BaseFragment {
         if (currentType == TYPE_MRZ) {
             titleTextView.setText(LocaleController.getString(R.string.PassportScanPassport));
             descriptionText.setText(LocaleController.getString(R.string.PassportScanPassportInfo));
-            ThemeBind.textColor(titleTextView, Theme.key_windowBackgroundWhiteBlackText);
+            titleTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
             recognizedMrzView.setTypeface(Typeface.MONOSPACE);
         } else {
             if (needGalleryButton) {
@@ -685,61 +684,10 @@ public class CameraScanActivity extends BaseFragment {
                 galleryButton.setImageResource(R.drawable.qr_gallery);
                 galleryButton.setBackgroundDrawable(Theme.createSelectorDrawableFromDrawables(Theme.createCircleDrawable(dp(60), 0x22ffffff), Theme.createCircleDrawable(dp(60), 0x44ffffff)));
                 viewGroup.addView(galleryButton);
-                galleryButton.setOnClickListener(currentImage -> {
-                    if (getParentActivity() == null) {
-                        return;
-                    }
-                    final Activity activity = getParentActivity();
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        if (activity.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
-                            activity.requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO}, BasePermissionsActivity.REQUEST_CODE_EXTERNAL_STORAGE);
-                            return;
-                        }
-                    } else if (Build.VERSION.SDK_INT >= 23) {
-                        if (activity.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                            activity.requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, BasePermissionsActivity.REQUEST_CODE_EXTERNAL_STORAGE);
-                            return;
-                        }
-                    }
-                    PhotoAlbumPickerActivity fragment = new PhotoAlbumPickerActivity(PhotoAlbumPickerActivity.SELECT_TYPE_QR, false, false, null);
-                    fragment.setMaxSelectedPhotos(1, false);
-                    fragment.setAllowSearchImages(false);
-                    fragment.setDelegate(new PhotoAlbumPickerActivity.PhotoAlbumPickerActivityDelegate() {
-                        @Override
-                        public void didSelectPhotos(ArrayList<SendMessagesHelper.SendingMediaInfo> photos, boolean notify, int scheduleDate) {
-                            try {
-                                if (!photos.isEmpty()) {
-                                    SendMessagesHelper.SendingMediaInfo info = photos.get(0);
-                                    if (info.path != null) {
-                                        Point screenSize = AndroidUtilities.getRealScreenSize();
-                                        Bitmap bitmap = ImageLoader.loadBitmap(info.path, null, screenSize.x, screenSize.y, true);
-                                        QrResult res = tryReadQr(null, null, 0, 0, 0, bitmap);
-                                        if (res != null) {
-                                            if (delegate != null) {
-                                                delegate.didFindQr(res.text);
-                                            }
-                                            removeSelfFromStack();
-                                        }
-                                    }
-                                }
-                            } catch (Throwable e) {
-                                FileLog.e(e);
-                            }
-                        }
-
-                        @Override
-                        public void startPhotoSelectActivity() {
-                            try {
-                                Intent photoPickerIntent = new Intent(Intent.ACTION_PICK);
-                                photoPickerIntent.setType("image/*");
-                                getParentActivity().startActivityForResult(photoPickerIntent, 11);
-                            } catch (Exception e) {
-                                FileLog.e(e);
-                            }
-                        }
-                    });
-                    presentFragment(fragment);
-                });
+                galleryButton.setOnClickListener(currentImage -> openGalleryPicker());
+                if (openGalleryOnStart) {
+                    AndroidUtilities.runOnUIThread(this::openGalleryPicker, 120);
+                }
             }
 
             flashButton = new ImageView(context);
@@ -782,10 +730,7 @@ public class CameraScanActivity extends BaseFragment {
             });
         }
 
-        final OrientationController orientation = OrientationController.of(getParentActivity());
-        if (orientation != null && portraitRequest == null) {
-            portraitRequest = orientation.requestPortrait();
-        }
+        AndroidUtilities.lockOrientation(getParentActivity(), ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         fragmentView.setKeepScreenOn(true);
 
         return fragmentView;
@@ -1000,6 +945,98 @@ public class CameraScanActivity extends BaseFragment {
         return recognizedPoints;
     }
 
+    private void openGalleryPicker() {
+        if (getParentActivity() == null) {
+            return;
+        }
+        final Activity activity = getParentActivity();
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (activity.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
+                openGalleryAfterPermissionGrant = true;
+                activity.requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO}, BasePermissionsActivity.REQUEST_CODE_EXTERNAL_STORAGE);
+                return;
+            }
+        } else if (Build.VERSION.SDK_INT >= 23) {
+            if (activity.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                openGalleryAfterPermissionGrant = true;
+                activity.requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, BasePermissionsActivity.REQUEST_CODE_EXTERNAL_STORAGE);
+                return;
+            }
+        }
+        openGalleryAfterPermissionGrant = false;
+        PhotoAlbumPickerActivity fragment = new PhotoAlbumPickerActivity(PhotoAlbumPickerActivity.SELECT_TYPE_QR, false, false, null);
+        fragment.setMaxSelectedPhotos(1, false);
+        fragment.setAllowSearchImages(false);
+        fragment.setDelegate(new PhotoAlbumPickerActivity.PhotoAlbumPickerActivityDelegate() {
+            @Override
+            public void didSelectPhotos(ArrayList<SendMessagesHelper.SendingMediaInfo> photos, boolean notify, int scheduleDate) {
+                try {
+                    if (!photos.isEmpty()) {
+                        SendMessagesHelper.SendingMediaInfo info = photos.get(0);
+                        if (info.path != null) {
+                            Point screenSize = AndroidUtilities.getRealScreenSize();
+                            Bitmap bitmap = ImageLoader.loadBitmap(info.path, null, screenSize.x, screenSize.y, true);
+                            QrResult res = tryReadQr(null, null, 0, 0, 0, bitmap);
+                            processGalleryQrResult(res);
+                        }
+                    }
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
+            }
+
+            @Override
+            public void startPhotoSelectActivity() {
+                try {
+                    Intent photoPickerIntent = new Intent(Intent.ACTION_PICK);
+                    photoPickerIntent.setType("image/*");
+                    getParentActivity().startActivityForResult(photoPickerIntent, 11);
+                } catch (Exception e) {
+                    FileLog.e(e);
+                }
+            }
+        });
+        presentFragment(fragment);
+    }
+
+    private void processGalleryQrResult(QrResult res) {
+        if (res == null || TextUtils.isEmpty(res.text)) {
+            AlertsCreator.showSimpleAlert(this, LocaleController.getString(R.string.AuthAnotherClient), LocaleController.getString(R.string.HuanghunQrCodeInvalid));
+            return;
+        }
+        if (delegate == null) {
+            return;
+        }
+        recognized = true;
+        recognizedText = res.text;
+        qrLoading = delegate.processQr(recognizedText, () -> AndroidUtilities.runOnUIThread(() -> {
+            if (delegate != null) {
+                delegate.didFindQr(recognizedText);
+            }
+            finishFragment();
+        }));
+        if (qrLoading) {
+            recognizedMrzView.setText(LocaleController.getString(R.string.HuanghunQrAuthorizing));
+            recognizedMrzView.setAlpha(1f);
+            updateRecognized();
+        } else {
+            delegate.didFindQr(recognizedText);
+            finishFragment();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResultFragment(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResultFragment(requestCode, permissions, grantResults);
+        if (requestCode == BasePermissionsActivity.REQUEST_CODE_EXTERNAL_STORAGE && openGalleryAfterPermissionGrant) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            openGalleryAfterPermissionGrant = false;
+            if (granted) {
+                openGalleryPicker();
+            }
+        }
+    }
+
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
         if (resultCode == Activity.RESULT_OK && requestCode == 11 && data != null && data.getData() != null) {
@@ -1007,12 +1044,7 @@ public class CameraScanActivity extends BaseFragment {
                 Point screenSize = AndroidUtilities.getRealScreenSize();
                 Bitmap bitmap = ImageLoader.loadBitmap(null, data.getData(), screenSize.x, screenSize.y, true);
                 QrResult res = tryReadQr(null, null, 0, 0, 0, bitmap);
-                if (res != null) {
-                    if (delegate != null) {
-                        delegate.didFindQr(res.text);
-                    }
-                    finishFragment();
-                }
+                processGalleryQrResult(res);
             } catch (Throwable e) {
                 FileLog.e(e);
             }
@@ -1391,14 +1423,9 @@ public class CameraScanActivity extends BaseFragment {
                 onNoQrFound();
                 return null;
             }
-            if (needGalleryButton) {
-                Uri uri = Uri.parse(text);
-                String path = uri.getPath().replace("/", "");
-            } else {
-                if (currentType == TYPE_QR_LOGIN && !text.startsWith("tg://login?token=")) {
-                    onNoQrFound();
-                    return null;
-                }
+            if (currentType == TYPE_QR_LOGIN && !text.startsWith("tg://login?token=")) {
+                onNoQrFound();
+                return null;
             }
             QrResult qrResult = new QrResult();
             if (bounds != null) {
@@ -1432,7 +1459,11 @@ public class CameraScanActivity extends BaseFragment {
             return themeDescriptions;
         }
 
+        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
 
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
+        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarWhiteSelector));
 
         themeDescriptions.add(new ThemeDescription(titleTextView, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
         themeDescriptions.add(new ThemeDescription(descriptionText, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteGrayText6));

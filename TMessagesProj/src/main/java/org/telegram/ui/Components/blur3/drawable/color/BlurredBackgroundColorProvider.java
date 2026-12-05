@@ -1,7 +1,6 @@
 package org.telegram.ui.Components.blur3.drawable.color;
 
 import androidx.annotation.ColorInt;
-import androidx.annotation.Px;
 
 public interface BlurredBackgroundColorProvider {
     @ColorInt int getShadowColor();
@@ -9,26 +8,21 @@ public interface BlurredBackgroundColorProvider {
     @ColorInt int getStrokeColorTop();
     @ColorInt int getStrokeColorBottom();
 
-    /** A second, tight shadow around the glass: reads as its outline. 0 to not draw it. */
-    default @ColorInt int getOutlineShadowColor() {
-        return 0;
-    }
-
-    /** A thin even outline drawn just outside the glass. 0 to not draw it. */
-    default @ColorInt int getOutlineColor() {
-        return 0;
-    }
-
-    default @Px float getOutlineWidth() {
-        return 0;
-    }
-
-    /** The shadow's radius and offset when they follow the theme, negative to keep the drawable's own. */
-    default @Px float getShadowRadiusOverride() {
-        return -1;
-    }
-
-    default @Px float getShadowDyOverride() {
-        return -1;
+    /**
+     * Opacity of the whole glass fill (blurred backdrop + milky liquid-glass
+     * layer + tint) in the range [0, 1].
+     *
+     * <p>Values below 1 make the sharp wallpaper underneath the surface show
+     * through, which is what the Huanghun chat header / top panel need on top
+     * of a wallpaper. The default keeps the original fully composed glass so
+     * existing surfaces are not affected.</p>
+     */
+    default int getOutlineColor() { return getStrokeColorTop(); }
+    default float getOutlineWidth() { return 1f; }
+    default int getOutlineShadowColor() { return getShadowColor(); }
+    default float getShadowRadiusOverride() { return -1f; }
+    default float getShadowDyOverride() { return -1f; }
+    default float getBackdropAlpha() {
+        return 1f;
     }
 }

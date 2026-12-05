@@ -58,7 +58,6 @@ import androidx.core.graphics.ColorUtils;
 import androidx.core.view.NestedScrollingParent;
 import androidx.core.view.NestedScrollingParentHelper;
 import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
@@ -77,14 +76,10 @@ import org.telegram.ui.Components.AnimationProperties;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.CubicBezierInterpolator;
-import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.LaunchActivity;
-import org.telegram.utils.glass.BaseFragmentSimpleGlass;
-import org.telegram.utils.glass.GlassEngine;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 
 public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
     private final static boolean AVOID_SYSTEM_CUTOUT_FULLSCREEN = false;
@@ -92,13 +87,12 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
     protected int currentAccount = UserConfig.selectedAccount;
     protected ViewGroup containerView;
 
-    public final ContainerView container;
+    public ContainerView container;
     protected boolean keyboardVisible;
     private int lastKeyboardHeight;
     protected int keyboardHeight;
     private WindowInsets lastInsets;
     public boolean drawNavigationBar;
-    public boolean doNotOverlayNavigationBar;
     public boolean drawDoubleNavigationBar;
     public boolean scrollNavBar;
     public boolean occupyNavigationBar;
@@ -227,29 +221,6 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
     protected boolean allowNestedScroll = true;
 
     protected Drawable shadowDrawable;
-
-    /**
-     * NinePatchDrawable does not report the color filter it was given (getColorFilter() returns null), which made the
-     * "is the sheet background still the themed one" check fail, so default sheet backgrounds never followed theme switches.
-     */
-    private static class FilterTrackingDrawable extends android.graphics.drawable.DrawableWrapper {
-        private ColorFilter colorFilter;
-
-        FilterTrackingDrawable(Drawable drawable) {
-            super(drawable);
-        }
-
-        @Override
-        public void setColorFilter(ColorFilter colorFilter) {
-            this.colorFilter = colorFilter;
-            super.setColorFilter(colorFilter);
-        }
-
-        @Override
-        public ColorFilter getColorFilter() {
-            return colorFilter;
-        }
-    }
     protected int backgroundPaddingTop;
     protected int backgroundPaddingLeft;
 
@@ -283,10 +254,6 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
     protected int openedLayerNum;
     private boolean skipDismissAnimation;
 
-    public void skipDismissAnimation() {
-        skipDismissAnimation = true;
-    }
-
     public void setDisableScroll(boolean b) {
         disableScroll = b;
     }
@@ -309,44 +276,7 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
 
     }
 
-    /**
-     * Called on every theme color update (each frame of a theme animation, and after a theme change) while the sheet is
-     * shown: recolor whatever is not a ThemeBind binding or a Theme.Colorable view (drawables drawn manually, popups, ...).
-     */
-    public void onThemeColorsChanged() {
-        if (this instanceof Theme.Colorable && !dispatchingThemeColors) {
-            dispatchingThemeColors = true;
-            try {
-                ((Theme.Colorable) this).updateColors();
-            } catch (Exception e) {
-                FileLog.e(e);
-            } finally {
-                dispatchingThemeColors = false;
-            }
-        }
-    }
-    private boolean dispatchingThemeColors;
-
-    /** theme editor: color keys this sheet shows that no ThemeBind binding / Theme.Colorable view reports (see ContainerView) */
-    public void addThemeColorKeys(HashSet<Integer> keys) {
-    }
-
-    public class ContainerView extends FrameLayout implements NestedScrollingParent, Theme.Colorable {
-
-        @Override
-        public void addColorKeys(HashSet<Integer> colors) {
-            addThemeColorKeys(colors);
-        }
-
-        @Override
-        public void updateColors() {
-            try {
-                updateThemedSheetColors();
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-            onThemeColorsChanged();
-        }
+    public class ContainerView extends FrameLayout implements NestedScrollingParent {
 
         private VelocityTracker velocityTracker = null;
         private int startedTrackingX;
@@ -726,10 +656,6 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
                 if (child.getVisibility() == GONE || child == containerView) {
                     continue;
                 }
-                if (child instanceof ItemOptions.DimView) {
-                    measureChildWithMargins(child, MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), 0, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(heightMeasureSpec), MeasureSpec.EXACTLY), 0);
-                    continue;
-                }
                 if (!onCustomMeasure(child, width, height)) {
                     measureChildWithMargins(child, MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), 0, MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY), 0);
                 }
@@ -917,27 +843,20 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
             } else {
                 super.dispatchDraw(canvas);
             }
+            if (!shouldOverlayCameraViewOverNavBar()) {
+                drawNavigationBar(canvas, (drawDoubleNavigationBar ? 0.7f * navigationBarAlpha : 1f));
+            }
+            if (drawNavigationBar && rightInset != 0 && rightInset > leftInset && fullWidth && AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y) {
+                canvas.drawRect(containerView.getRight() - backgroundPaddingLeft, containerView.getTranslationY(), containerView.getRight() + rightInset, getMeasuredHeight(), backgroundPaint);
+            }
 
-            if (!doNotOverlayNavigationBar) {
-                if (!shouldOverlayCameraViewOverNavBar()) {
-                    drawNavigationBar(canvas, (drawDoubleNavigationBar ? 0.7f * navigationBarAlpha : 1f));
-                }
-                if (drawNavigationBar && rightInset != 0 && rightInset > leftInset && fullWidth && AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y) {
-                    canvas.drawRect(containerView.getRight() - backgroundPaddingLeft, containerView.getTranslationY(), containerView.getRight() + rightInset, getMeasuredHeight(), backgroundPaint);
-                }
+            if (drawNavigationBar && leftInset != 0 && leftInset > rightInset && fullWidth && AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y) {
+                canvas.drawRect(0, containerView.getTranslationY(), containerView.getLeft() + backgroundPaddingLeft, getMeasuredHeight(), backgroundPaint);
+            }
 
-                if (drawNavigationBar && leftInset != 0 && leftInset > rightInset && fullWidth && AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y) {
-                    canvas.drawRect(0, containerView.getTranslationY(), containerView.getLeft() + backgroundPaddingLeft, getMeasuredHeight(), backgroundPaint);
-                }
-                if (containerView.getY() + containerView.getMeasuredHeight() < getMeasuredHeight()) {
-                    backgroundPaint.setColor(behindKeyboardColorKey >= 0 ? getThemedColor(behindKeyboardColorKey) : behindKeyboardColor);
-                    canvas.drawRect(containerView.getLeft() + backgroundPaddingLeft, containerView.getY() + containerView.getMeasuredHeight(), containerView.getRight() - backgroundPaddingLeft, getMeasuredHeight(), backgroundPaint);
-                }
-            } else {
-                if ((getMeasuredHeight() - containerView.getY() - containerView.getMeasuredHeight()) > dp(48)) {
-                    backgroundPaint.setColor(behindKeyboardColorKey >= 0 ? getThemedColor(behindKeyboardColorKey) : behindKeyboardColor);
-                    canvas.drawRect(containerView.getLeft() + backgroundPaddingLeft, containerView.getY() + containerView.getMeasuredHeight(), containerView.getRight() - backgroundPaddingLeft, getMeasuredHeight(), backgroundPaint);
-                }
+            if (containerView.getY() + containerView.getMeasuredHeight() < getMeasuredHeight()) {
+                backgroundPaint.setColor(behindKeyboardColorKey >= 0 ? getThemedColor(behindKeyboardColorKey) : behindKeyboardColor);
+                canvas.drawRect(containerView.getLeft() + backgroundPaddingLeft, containerView.getY() + containerView.getMeasuredHeight(), containerView.getRight() - backgroundPaddingLeft, getMeasuredHeight(), backgroundPaint);
             }
         }
 
@@ -1080,85 +999,6 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
         drawNavigationBar = value;
     }
 
-    protected final GlassEngine glassEngine = new GlassEngine();
-
-    /* Glass menus: a menu growing out of a button of the sheet, as the menus of the simple headers */
-
-    @Nullable
-    private SimpleActionBarMenuOverlay simpleMenuOverlay;
-    @Nullable
-    private BaseFragmentSimpleGlass simpleMenuGlass;
-    @Nullable
-    private SimpleButtonMenuHost simpleButtonMenuHost;
-
-    /**
-     * The layer where the glass menus of this sheet open, above the sheet. Its glass has its own engine (the sheets'
-     * {@link #glassEngine} has their own listeners) and blurs the sheet under the menu.
-     */
-    public SimpleActionBarMenuOverlay getSimpleMenuOverlay() {
-        if (simpleMenuOverlay == null) {
-            final GlassEngine engine = new GlassEngine();
-            engine.setRoot(container);
-            simpleMenuGlass = new BaseFragmentSimpleGlass(engine, () -> getThemedColor(Theme.key_dialogBackground));
-            simpleMenuGlass.setViews(container, null, resourcesProvider);
-            simpleMenuGlass.setCapture((canvas, position) -> {
-                final View sheet = containerView;
-                if (sheet == null || sheet.getVisibility() != View.VISIBLE || sheet.getParent() != container) {
-                    return;
-                }
-                canvas.save();
-                canvas.translate(sheet.getX(), sheet.getY());
-                sheet.draw(canvas);
-                canvas.restore();
-            });
-            simpleMenuOverlay = new SimpleActionBarMenuOverlay(getContext());
-            container.addView(simpleMenuOverlay, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-        }
-        return simpleMenuOverlay;
-    }
-
-    /** The glass of {@link #getSimpleMenuOverlay()}, for hosts of its menus. */
-    public BaseFragmentSimpleGlass getSimpleMenuGlass() {
-        getSimpleMenuOverlay();
-        return simpleMenuGlass;
-    }
-
-    /**
-     * Shows the menu of {@code options} growing out of {@code button}, a button without glass of its own (an icon);
-     * the rows dismissing it pour it back into the button. Without the button laid out, as a popup.
-     */
-    public void showSimpleMenu(View button, ItemOptions options) {
-        showSimpleMenu(button, options, false);
-    }
-
-    /**
-     * As {@link #showSimpleMenu(View, ItemOptions)}; with {@code down} the menu always grows down out of the button
-     * and rises over it only as far as it has to, staying on the screen.
-     */
-    public void showSimpleMenu(View button, ItemOptions options, boolean down) {
-        if (!(options.getLayout() instanceof ActionBarPopupWindow.ActionBarPopupWindowLayout) || !button.isAttachedToWindow() || button.getWidth() <= 0 || !container.isAttachedToWindow()) { // not isLaidOut(): reset when the sheet's screen comes back
-            options.show();
-            return;
-        }
-        final SimpleActionBarMenuOverlay overlay = getSimpleMenuOverlay();
-        if (overlay.isOpened()) {
-            return;
-        }
-        if (simpleButtonMenuHost == null) {
-            simpleButtonMenuHost = new SimpleButtonMenuHost(overlay, simpleMenuGlass, resourcesProvider);
-        }
-        simpleButtonMenuHost.setButton(button);
-        simpleButtonMenuHost.setMenuDown(down);
-        // without a popup window ItemOptions#dismiss only runs this
-        options.setOnDismiss(() -> overlay.close(true));
-        overlay.open(simpleButtonMenuHost, (ActionBarPopupWindow.ActionBarPopupWindowLayout) options.getLayout());
-    }
-
-    /** Whether a glass menu of this sheet is on screen (opening, open or closing). */
-    public boolean isSimpleMenuShown() {
-        return simpleMenuOverlay != null && simpleMenuOverlay.getVisibility() == View.VISIBLE;
-    }
-
     public static class BottomSheetDelegate implements BottomSheetDelegateInterface {
         @Override
         public void onOpenAnimationStart() {
@@ -1200,12 +1040,12 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
 
             imageView = new ImageView(context);
             imageView.setScaleType(ImageView.ScaleType.CENTER);
-            ThemeBind.colorFilter(imageView, Theme.key_dialogIcon, resourcesProvider, PorterDuff.Mode.MULTIPLY);
+            imageView.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_dialogIcon), PorterDuff.Mode.MULTIPLY));
             addView(imageView, LayoutHelper.createFrame(56, 48, Gravity.CENTER_VERTICAL | (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT)));
 
             imageView2 = new ImageView(context);
             imageView2.setScaleType(ImageView.ScaleType.CENTER);
-            ThemeBind.colorFilter(imageView2, Theme.key_radioBackgroundChecked, resourcesProvider, PorterDuff.Mode.SRC_IN);
+            imageView2.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_radioBackgroundChecked, resourcesProvider), PorterDuff.Mode.SRC_IN));
             addView(imageView2, LayoutHelper.createFrame(56, 48, Gravity.CENTER_VERTICAL | (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT)));
 
             textView = new AnimatedEmojiSpan.TextViewEmojis(context);
@@ -1214,18 +1054,18 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
             textView.setGravity(Gravity.CENTER_HORIZONTAL);
             textView.setEllipsize(TextUtils.TruncateAt.END);
             if (type == 0 || type == Builder.CELL_TYPE_CALL) {
-                ThemeBind.textColor(textView, Theme.key_dialogTextBlack, resourcesProvider);
+                textView.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
                 textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
                 addView(textView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL));
             } else if (type == 1) {
                 textView.setGravity(Gravity.CENTER);
-                ThemeBind.textColor(textView, Theme.key_dialogTextBlack, resourcesProvider);
+                textView.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
                 textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
                 textView.setTypeface(AndroidUtilities.bold());
                 addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
             } else if (type == 2) {
                 textView.setGravity(Gravity.CENTER);
-                ThemeBind.textColor(textView, Theme.key_featuredStickers_buttonText, resourcesProvider);
+                textView.setTextColor(getThemedColor(Theme.key_featuredStickers_buttonText));
                 textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
                 textView.setTypeface(AndroidUtilities.bold());
                 textView.setBackground(Theme.AdaptiveRipple.filledRect(getThemedColor(Theme.key_featuredStickers_addButton), 6));
@@ -1327,32 +1167,21 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
     public BottomSheet(Context context, boolean needFocus) {
         this(context, needFocus, null);
     }
-    
+
     public BottomSheet(Context context, boolean needFocus, Theme.ResourcesProvider resourcesProvider) {
         this(context, needFocus, false, resourcesProvider);
     }
 
     public BottomSheet(Context context, boolean needFocus, boolean edgeToEdge, Theme.ResourcesProvider resourcesProvider) {
-        this(context, needFocus, edgeToEdge ? EdgeToEdge.V1 : EdgeToEdge.NONE, resourcesProvider);
-    }
-
-    public BottomSheet(Context context, boolean needFocus, EdgeToEdge edgeToEdge, Theme.ResourcesProvider resourcesProvider) {
         super(context, R.style.TransparentDialog);
         this.resourcesProvider = resourcesProvider;
-        if (BuildConfig.DEBUG_PRIVATE_VERSION) {
+        if (BuildConfig.DEBUG) {
             LeakDetector.getInstance().add(this);
-        }
-
-        if (edgeToEdge == EdgeToEdge.V2) {
-            AndroidUtilities.enableEdgeToEdge(getWindow());
-            drawNavigationBar = false;
-            doNotOverlayNavigationBar = false;
-            drawDoubleNavigationBar = false;
         }
 
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            if (edgeToEdge != EdgeToEdge.NONE) {
+            if (edgeToEdge) {
                 focusableSoftInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
             }
         } else {
@@ -1362,8 +1191,19 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
         touchSlop = vc.getScaledTouchSlop();
 
         Rect padding = new Rect();
-        shadowDrawable = new FilterTrackingDrawable(context.getResources().getDrawable(R.drawable.sheet_shadow_round).mutate());
-        shadowDrawable.setColorFilter(themedBackgroundFilter = new PorterDuffColorFilter(internalBackgroundColor = getThemedColor(Theme.key_dialogBackground), PorterDuff.Mode.MULTIPLY));
+        shadowDrawable = context.getResources().getDrawable(R.drawable.sheet_shadow_round).mutate();
+        final int dialogBackground = getThemedColor(Theme.key_dialogBackground);
+        final boolean huanghunGlass = org.telegram.ui.Components.blur3.HuanghunLiquidGlass.isEnabled();
+        // Huanghun iOS 液态水晶：底部弹层底板从实心白/黑降到玻璃档。
+        // 颜色本身保持原样（PorterDuff.MULTIPLY 下调颜色会让底板失真、发紫），
+        // 只用 alpha 控制透明度，让背后的壁纸透出来。
+        // dialogBackground 在 Theme 里已经是厚玻璃档，这里直接用它，
+        // 避免两道透明度衰减叠加把底板压到看不见。
+        internalBackgroundColor = dialogBackground;
+        shadowDrawable.setColorFilter(new PorterDuffColorFilter(dialogBackground, PorterDuff.Mode.MULTIPLY));
+        if (huanghunGlass) {
+            shadowDrawable.setAlpha(160);
+        }
         shadowDrawable.getPadding(padding);
         backgroundPaddingLeft = padding.left;
         backgroundPaddingTop = padding.top;
@@ -1412,7 +1252,7 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
         container.setClipToPadding(false);
         container.setBackground(backDrawable);
         focusable = needFocus;
-        if (edgeToEdge == EdgeToEdge.NONE) {
+        if (!edgeToEdge) {
             container.setFitsSystemWindows(true);
             container.setOnApplyWindowInsetsListener((v, insets) -> {
                 processLegacyContainerInsets(insets);
@@ -1430,10 +1270,6 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
         }
 
         backDrawable.setAlpha(0);
-
-        if (edgeToEdge == EdgeToEdge.V2) {
-            ViewCompat.setOnApplyWindowInsetsListener(container, this::onApplyWindowInsetsToRoot);
-        }
     }
 
     protected void processLegacyContainerInsets(WindowInsets insets) {
@@ -1459,7 +1295,7 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
     }
 
     public void fixNavigationBar() {
-        fixNavigationBarKey(Theme.key_windowBackgroundGray);
+        fixNavigationBar(getThemedColor(Theme.key_windowBackgroundGray));
     }
 
     public void fixNavigationBar(int bgColor) {
@@ -1467,49 +1303,7 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
         drawDoubleNavigationBar = true;
         scrollNavBar = true;
         navBarColorKey = -1;
-        fixedNavBarColorKey = -1;
         setOverlayNavBarColor(navBarColor = bgColor);
-    }
-
-    private int fixedNavBarColorKey = -1;
-
-    /** like fixNavigationBar(int), but the color follows theme switches (until the navigation bar color is set otherwise) */
-    public void fixNavigationBarKey(int key) {
-        fixNavigationBar(getThemedColor(key));
-        fixedNavBarColorKey = key;
-    }
-
-    /** re-reads the background / navigation bar colors that came from theme keys */
-    private void updateThemedSheetColors() {
-        if (backgroundColorKey >= 0 && shadowDrawable != null && themedBackgroundFilter != null && shadowDrawable.getColorFilter() == themedBackgroundFilter) {
-            final int color = getThemedColor(backgroundColorKey);
-            if (color != internalBackgroundColor) {
-                shadowDrawable.setColorFilter(themedBackgroundFilter = new PorterDuffColorFilter(color, PorterDuff.Mode.MULTIPLY));
-                internalBackgroundColor = color;
-                if (container != null) {
-                    container.invalidate();
-                }
-                if (containerView != null) {
-                    containerView.invalidate();
-                }
-            }
-        }
-        if (fixedNavBarColorKey >= 0 && navBarColorKey < 0 && overlayDrawNavBarColor == navBarColor) {
-            final int color = getThemedColor(fixedNavBarColorKey);
-            if (color != navBarColor) {
-                overlayDrawNavBarColor = navBarColor = color;
-                if (container != null) {
-                    container.invalidate();
-                }
-                final boolean light = AndroidUtilities.computePerceivedBrightness(color) > .721;
-                if (attachedFragment != null) {
-                    AndroidUtilities.setLightNavigationBar(getWindowView(), light);
-                } else {
-                    AndroidUtilities.setNavigationBarColor(this, color, false);
-                    AndroidUtilities.setLightNavigationBar(this, light);
-                }
-            }
-        }
     }
 
     @Override
@@ -1544,7 +1338,7 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
 
         if (useLightStatusBar && Build.VERSION.SDK_INT >= 23) {
             int color = Theme.getColor(Theme.key_actionBarDefault, null, true);
-            if (color == 0xffffffff) {
+            if (AndroidUtilities.computePerceivedBrightness(color) >= 0.721f) {
                 int flags = container.getSystemUiVisibility();
                 flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
                 container.setSystemUiVisibility(flags);
@@ -1606,12 +1400,12 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
             int height = 48;
             titleView.setText(title);
             if (bigTitle) {
-                ThemeBind.textColor(titleView, Theme.key_dialogTextBlack, resourcesProvider);
+                titleView.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
                 titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
                 titleView.setTypeface(AndroidUtilities.bold());
                 titleView.setPadding(dp(21), dp(multipleLinesTitle ? 14 : 6), dp(21), dp(8));
             } else {
-                ThemeBind.textColor(titleView, Theme.key_dialogTextGray2, resourcesProvider);
+                titleView.setTextColor(getThemedColor(Theme.key_dialogTextGray2));
                 titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
                 titleView.setPadding(dp(16), dp(multipleLinesTitle ? 8 : 0), dp(16), dp(8));
             }
@@ -1684,8 +1478,9 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
                 container.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_FULLSCREEN);
             }
             params.height = ViewGroup.LayoutParams.MATCH_PARENT;
-            // same as the activity window: SHORT_EDGES keeps the window out of a cutout on a long edge (e.g. top in landscape), so it ends up below the status bar
-            AndroidUtilities.applyEdgeToEdgeLayoutParams(params);
+            if (Build.VERSION.SDK_INT >= 28) {
+                params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
             window.setAttributes(params);
         }
     }
@@ -1700,7 +1495,7 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
         if (Build.VERSION.SDK_INT >= 23) {
             int color = Theme.getColor(Theme.key_actionBarDefault, null, true);
             int flags = container.getSystemUiVisibility();
-            if (useLightStatusBar && color == 0xffffffff) {
+            if (useLightStatusBar && AndroidUtilities.computePerceivedBrightness(color) >= 0.721f) {
                 flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
             } else {
                 flags &=~ View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
@@ -1743,16 +1538,6 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
     }
 
     private int internalBackgroundColor;
-    private int backgroundColorKey = Theme.key_dialogBackground;
-    private PorterDuffColorFilter themedBackgroundFilter;
-
-    /** like setBackgroundColor(int), but the color follows theme switches (until something else recolors the sheet) */
-    public void setBackgroundColorKey(int key) {
-        setBackgroundColor(getThemedColor(key));
-        shadowDrawable.setColorFilter(themedBackgroundFilter = new PorterDuffColorFilter(internalBackgroundColor, PorterDuff.Mode.MULTIPLY));
-        backgroundColorKey = key;
-    }
-
     public void setBackgroundColor(int color) {
         shadowDrawable.setColorFilter(color, PorterDuff.Mode.MULTIPLY);
         if (internalBackgroundColor != color) {
@@ -2200,9 +1985,6 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
             return;
         }
         dismissed = true;
-        if (simpleMenuOverlay != null) {
-            simpleMenuOverlay.close(false);
-        }
         if (onHideListener != null) {
             onHideListener.onDismiss(this);
         }
@@ -2684,10 +2466,6 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
 
     @Override
     public void onBackPressed() {
-        if (simpleMenuOverlay != null && simpleMenuOverlay.isOpened()) {
-            simpleMenuOverlay.close(true);
-            return;
-        }
         if (attachedFragment == null) {
             super.onBackPressed();
         } else {
@@ -2713,16 +2491,5 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
     @Override
     public BulletinFactory getBulletinFactory() {
         return BulletinFactory.of(topBulletinContainer, resourcesProvider);
-    }
-
-    public enum EdgeToEdge {
-        NONE,
-        V1,
-        V2
-    }
-
-    @NonNull
-    protected WindowInsetsCompat onApplyWindowInsetsToRoot(@NonNull View v, @NonNull WindowInsetsCompat insets) {
-        return insets;
     }
 }

@@ -37,12 +37,6 @@ public class TLKeyboardHelper {
         if (replyMarkup instanceof TLRPC.TL_replyKeyboardForceReply) {
             return true;
         }
-        if (replyMarkup instanceof TLRPC.TL_replyInlineMarkup) {
-            return replyMarkup.force_reply;
-        }
-        if (replyMarkup instanceof TLRPC.TL_replyKeyboardMarkup) {
-            return replyMarkup.force_reply;
-        }
         return false;
     }
 }

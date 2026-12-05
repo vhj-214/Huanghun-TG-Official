@@ -11,6 +11,8 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 #include <chrono>
+#include <future>
+#include <openssl/sha.h>
 #include <algorithm>
 #include <fcntl.h>
 #include <memory.h>
@@ -631,6 +633,71 @@ uint32_t ConnectionsManager::getCurrentDatacenterId() {
 int64_t ConnectionsManager::getCurrentAuthKeyId() {
     Datacenter *datacenter = getDatacenterWithId(DEFAULT_DATACENTER_ID);
     return datacenter != nullptr ? datacenter->getPermanentAuthKeyId() : 0;
+}
+
+std::vector<uint8_t> ConnectionsManager::getCurrentAuthKey() {
+    auto promise = std::make_shared<std::promise<std::vector<uint8_t>>>();
+    auto future = promise->get_future();
+    scheduleTask([this, promise]() {
+        std::vector<uint8_t> result;
+        Datacenter *datacenter = getDatacenterWithId(DEFAULT_DATACENTER_ID);
+        std::unique_ptr<ByteArray> copy(datacenter == nullptr ? nullptr : datacenter->getPermanentAuthKeyCopy());
+        if (copy != nullptr && copy->length == 256) {
+            result.assign(copy->bytes, copy->bytes + copy->length);
+            volatile uint8_t *bytes = copy->bytes;
+            for (uint32_t i = 0; i < copy->length; ++i) {
+                bytes[i] = 0;
+            }
+        }
+        promise->set_value(std::move(result));
+    });
+    if (future.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+        return std::vector<uint8_t>();
+    }
+    return future.get();
+}
+
+void ConnectionsManager::importAuthKey(uint32_t datacenterId, std::string address, uint32_t port, std::vector<uint8_t> authKey) {
+    if (datacenterId == 0 || authKey.size() != 256) {
+        return;
+    }
+    scheduleTask([this, datacenterId, address, port, authKey] {
+        Datacenter *datacenter = getDatacenterWithId(datacenterId);
+        if (datacenter == nullptr) {
+            datacenter = new Datacenter(instanceNum, datacenterId);
+            datacenters[datacenterId] = datacenter;
+        }
+
+        datacenter->suspendConnections(true);
+        datacenter->clearAuthKey(HandshakeTypeAll);
+        if (!address.empty() && port > 0 && port <= 65535) {
+            std::vector<TcpAddress> addresses;
+            addresses.emplace_back(address, port, 0, "");
+            datacenter->replaceAddresses(addresses, 0);
+            datacenter->resetAddressAndPortNum();
+        }
+
+        datacenter->authKeyPerm = new ByteArray((uint8_t *) authKey.data(), (uint32_t) authKey.size());
+        uint8_t digest[SHA_DIGEST_LENGTH];
+        SHA1(datacenter->authKeyPerm->bytes, datacenter->authKeyPerm->length, digest);
+        datacenter->authKeyPermId = (int64_t) (((uint64_t) digest[19] << 56) |
+                                               ((uint64_t) digest[18] << 48) |
+                                               ((uint64_t) digest[17] << 40) |
+                                               ((uint64_t) digest[16] << 32) |
+                                               ((uint64_t) digest[15] << 24) |
+                                               ((uint64_t) digest[14] << 16) |
+                                               ((uint64_t) digest[13] << 8) |
+                                               ((uint64_t) digest[12]));
+        datacenter->authorized = true;
+        datacenter->clearServerSalts(false);
+        datacenter->clearServerSalts(true);
+        datacenter->resetInitVersion();
+        currentDatacenterId = datacenterId;
+        movingToDatacenterId = DEFAULT_DATACENTER_ID;
+        saveConfig();
+        datacenter->beginHandshake(HandshakeTypeAll, false);
+        processRequestQueue(AllConnectionTypes, datacenterId);
+    });
 }
 
 bool ConnectionsManager::isTestBackend() {

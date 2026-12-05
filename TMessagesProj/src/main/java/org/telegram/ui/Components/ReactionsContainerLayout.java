@@ -26,6 +26,7 @@ import android.provider.Settings;
 import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextUtils;
+import android.util.Log;
 import android.util.LongSparseArray;
 import android.util.Property;
 import android.util.TypedValue;
@@ -49,7 +50,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.FileLog;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DocumentObject;
 import org.telegram.messenger.Emoji;
@@ -72,7 +73,6 @@ import org.telegram.tgnet.tl.TL_stories;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.ListView.AdapterWithDiffUtils;
 import org.telegram.ui.Components.Premium.PremiumFeatureBottomSheet;
 import org.telegram.ui.Components.Premium.PremiumLockIconView;
@@ -81,9 +81,6 @@ import org.telegram.ui.Components.Reactions.HwEmojis;
 import org.telegram.ui.Components.Reactions.ReactionsEffectOverlay;
 import org.telegram.ui.Components.Reactions.ReactionsLayoutInBubble;
 import org.telegram.ui.Components.Reactions.ReactionsUtils;
-import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
-import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
-import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider;
 import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.ui.SelectAnimatedEmojiDialog;
 import org.telegram.ui.Stars.StarsReactionsSheet;
@@ -93,7 +90,11 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 
-public class ReactionsContainerLayout extends FrameLayout implements NotificationCenter.NotificationCenterDelegate, Theme.Colorable {
+import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.helpers.PinnedElementsHelper;
+import xyz.nextalone.nagram.NaConfig;
+
+public class ReactionsContainerLayout extends FrameLayout implements NotificationCenter.NotificationCenterDelegate {
 
     public boolean forceAttachToParent = false;
     public final static Property<ReactionsContainerLayout, Float> TRANSITION_PROGRESS_VALUE = new Property<ReactionsContainerLayout, Float>(Float.class, "transitionProgress") {
@@ -259,7 +260,7 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
 
         shadow = ContextCompat.getDrawable(context, R.drawable.reactions_bubble_shadow).mutate();
         shadowPad.left = shadowPad.top = shadowPad.right = shadowPad.bottom = dp(7);
-        ThemeBind.drawableColorFilter(this, shadow, Theme.key_chat_messagePanelShadow, PorterDuff.Mode.MULTIPLY);
+        shadow.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_chat_messagePanelShadow), PorterDuff.Mode.MULTIPLY));
 
         recyclerListView = new RecyclerListView(context) {
 
@@ -297,7 +298,7 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
                     boolean b2 = newProgress > 1f;
                     if (b1 != b2) {
                         try {
-                            recyclerListView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                            if (!NekoConfig.disableVibration.Bool()) recyclerListView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                         } catch (Exception ignore) {}
                     }
                     if (pullingLeftOffset < 0) {
@@ -330,7 +331,7 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
                     boolean b2 = newProgress > 1f;
                     if (b1 != b2) {
                         try {
-                            recyclerListView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                            if (!NekoConfig.disableVibration.Bool()) recyclerListView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                         } catch (Exception ignore) {}
                     }
                     if (customReactionsContainer != null) {
@@ -451,6 +452,11 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
         return showExpandableReactions;
     }
 
+    public void setShowExpandableReactions(boolean showExpandableReactions) {
+        this.showExpandableReactions = showExpandableReactions;
+        invalidate();
+    }
+
     public List<ReactionsLayoutInBubble.VisibleReaction> getVisibleReactionsList() {
         return visibleReactionsList;
     }
@@ -508,9 +514,6 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
             return;
         }
         reactionsWindow = new CustomEmojiReactionsWindow(type, fragment, allReactionsList, selectedReactions, this, resourcesProvider, forceAttachToParent);
-        if (backgroundFactory != null) {
-            reactionsWindow.setBackgroundFactory(backgroundFactory, backgroundColorProvider);
-        }
         reactionsWindow.setLongPressEnabled(delegate == null || delegate.allowLongPress());
         invalidateLoopViews();
         reactionsWindow.onDismissListener(() -> {
@@ -582,7 +585,7 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
     }
 
     @SuppressLint("NotifyDataSetChanged")
-    private void setVisibleReactionsList(List<ReactionsLayoutInBubble.VisibleReaction> visibleReactionsList, boolean animated) {
+    public void setVisibleReactionsList(List<ReactionsLayoutInBubble.VisibleReaction> visibleReactionsList, boolean animated) {
         this.visibleReactionsList.clear();
         if (showCustomEmojiReaction()) {
             int i = 0;
@@ -617,32 +620,6 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
         }
         listAdapter.updateItems(animated);
     }
-
-    private BlurredBackgroundDrawable blurredBackgroundDrawable;
-    private BlurredBackgroundDrawable blurredBackgroundDrawable1;
-    private BlurredBackgroundDrawable blurredBackgroundDrawable2;
-
-    private BlurredBackgroundDrawableViewFactory backgroundFactory;
-    private BlurredBackgroundProvider backgroundColorProvider;
-
-    public void setBackgroundFactory(BlurredBackgroundDrawableViewFactory backgroundFactory, BlurredBackgroundProvider backgroundColorProvider) {
-        this.backgroundFactory = backgroundFactory;
-        this.backgroundColorProvider = backgroundColorProvider;
-        this.blurredBackgroundDrawable = backgroundFactory.create(this, true)
-            .setColorProvider(backgroundColorProvider)
-            .setRadius(dp(24))
-            .setPadding(dp(8));
-        this.blurredBackgroundDrawable1 = backgroundFactory.create(this, true)
-            .setColorProvider(backgroundColorProvider)
-            .setRadius(dp(8))
-            .setPadding(dp(8));
-        this.blurredBackgroundDrawable2 = backgroundFactory.create(this, true)
-            .setColorProvider(backgroundColorProvider)
-            .setRadius(dp(4))
-            .setPadding(dp(8));
-    }
-
-
 
     @Override
     protected void dispatchDraw(Canvas canvas) {
@@ -718,9 +695,7 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
         if (type != TYPE_STORY) {
             shadow.setAlpha((int) (Utilities.clamp(1f - (customEmojiReactionsEnterProgress / 0.05f), 1f, 0f) * 255));
             shadow.setBounds((int) (getPaddingLeft() + (getWidth() - getPaddingRight() + shadowPad.right) * lt - shadowPad.left), getPaddingTop() - shadowPad.top - (int) expandSize, (int) ((getWidth() - getPaddingRight() + shadowPad.right) * rt), getHeight() - getPaddingBottom() + shadowPad.bottom + (int) expandSize);
-            if (blurredBackgroundDrawable == null) {
-                shadow.draw(canvas);
-            }
+            shadow.draw(canvas);
         }
 
         canvas.restoreToCount(s);
@@ -734,16 +709,7 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
             if (type == TYPE_STORY || delegate.drawBackground()) {
                 delegate.drawRoundRect(canvas, rect, radius, getX(), getY(), 255, false);
             } else {
-                if (blurredBackgroundDrawable != null) {
-                    rect.round(AndroidUtilities.rectTmp2);
-                    AndroidUtilities.rectTmp2.inset(-dp(8), -dp(8));
-
-                    blurredBackgroundDrawable.setBounds(AndroidUtilities.rectTmp2);
-                    blurredBackgroundDrawable.setAlpha(bgPaint.getAlpha());
-                    blurredBackgroundDrawable.draw(canvas);
-                } else {
-                    canvas.drawRoundRect(rect, radius, radius, bgPaint);
-                }
+                canvas.drawRoundRect(rect, radius, radius, bgPaint);
             }
 
             if (hasStar) {
@@ -928,17 +894,7 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
             rectF.set(cx - br, cy - br, cx + br, cy + br);
             delegate.drawRoundRect(canvas, rectF, br, getX(), getY(), alpha, false);
         } else {
-            if (blurredBackgroundDrawable1 != null) {
-                AndroidUtilities.rectTmp.set(cx - br, cy - br, cx + br, cy + br);
-                AndroidUtilities.rectTmp.round(AndroidUtilities.rectTmp2);
-                AndroidUtilities.rectTmp2.inset(-dp(8), -dp(8));
-
-                blurredBackgroundDrawable1.setBounds(AndroidUtilities.rectTmp2);
-                blurredBackgroundDrawable1.setAlpha(bgPaint.getAlpha());
-                blurredBackgroundDrawable1.draw(canvas);
-            } else {
-                canvas.drawCircle(cx, cy, br, bgPaint);
-            }
+            canvas.drawCircle(cx, cy, br, bgPaint);
         }
 
         cx = LocaleController.isRTL || mirrorX ? bigCircleOffset - bigCircleRadius : getWidth() - bigCircleOffset + bigCircleRadius;
@@ -952,17 +908,7 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
             rectF.set(cx - sr, cy - sr, cx + sr, cy + sr);
             delegate.drawRoundRect(canvas, rectF, sr, getX(), getY(), alpha, false);
         } else {
-            if (blurredBackgroundDrawable2 != null) {
-                AndroidUtilities.rectTmp.set(cx - sr, cy - sr, cx + sr, cy + sr);
-                AndroidUtilities.rectTmp.round(AndroidUtilities.rectTmp2);
-                AndroidUtilities.rectTmp2.inset(-dp(8), -dp(8));
-
-                blurredBackgroundDrawable2.setBounds(AndroidUtilities.rectTmp2);
-                blurredBackgroundDrawable2.setAlpha(bgPaint.getAlpha());
-                blurredBackgroundDrawable2.draw(canvas);
-            } else {
-                canvas.drawCircle(cx, cy, sr, bgPaint);
-            }
+            canvas.drawCircle(cx, cy, sr, bgPaint);
         }
         canvas.restore();
 
@@ -1088,46 +1034,13 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
         invalidateShaders();
     }
 
-    @Override
-    public void updateColors() {
-        try {
-            if (bgPaint != null && type != TYPE_STORY_LIKES && type != TYPE_STICKER_SET_EMOJI) {
-                final int color = Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, resourcesProvider);
-                if (bgPaint.getColor() != color) {
-                    final int alpha = bgPaint.getAlpha();
-                    bgPaint.setColor(color);
-                    bgPaint.setAlpha(alpha);
-                    invalidate();
-                }
-            }
-            if (premiumLockIconView != null) {
-                premiumLockIconView.setColor(ColorUtils.blendARGB(Theme.getColor(Theme.key_actionBarDefaultSubmenuItemIcon), Theme.getColor(Theme.key_dialogBackground), 0.7f));
-            }
-            if (getWidth() > 0 && getHeight() > 0 && shadowShaderColor != Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground)) {
-                invalidateShaders();
-            }
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-    }
-
-    @Override
-    public void addColorKeys(HashSet<Integer> colors) {
-        colors.add(Theme.key_actionBarDefaultSubmenuBackground);
-        colors.add(Theme.key_actionBarDefaultSubmenuItemIcon);
-        colors.add(Theme.key_dialogBackground);
-    }
-
     /**
      * Invalidates shaders
      */
-    private int shadowShaderColor;
-
     private void invalidateShaders() {
         int dp = dp(24);
         float cy = getHeight() / 2f;
         int clr = Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground);
-        shadowShaderColor = clr;
         leftShadowPaint.setShader(new LinearGradient(0, cy, dp, cy, clr, Color.TRANSPARENT, Shader.TileMode.CLAMP));
         rightShadowPaint.setShader(new LinearGradient(getWidth(), cy, getWidth() - dp, cy, clr, Color.TRANSPARENT, Shader.TileMode.CLAMP));
         invalidate();
@@ -1173,15 +1086,18 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
             fillRecentReactionsList(visibleReactions);
         } else if (hitLimit) {
             allReactionsAvailable = false;
-            if (reactionsChat != null && reactionsChat.paid_reactions_available) {
+            if (NaConfig.INSTANCE.getPremiumItemStarInReactions().Bool() && reactionsChat != null && reactionsChat.paid_reactions_available) {
                 hasStar = true;
                 visibleReactions.add(ReactionsLayoutInBubble.VisibleReaction.asStar());
             }
             for (TLRPC.ReactionCount result : messageObject.messageOwner.reactions.results) {
+                if (!NaConfig.INSTANCE.getPremiumItemStarInReactions().Bool() && result.reaction instanceof TLRPC.TL_reactionPaid) {
+                    continue;
+                }
                 visibleReactions.add(ReactionsLayoutInBubble.VisibleReaction.fromTL(result.reaction));
             }
         } else if (reactionsChat != null) {
-            if (reactionsChat != null && reactionsChat.paid_reactions_available) {
+            if (NaConfig.INSTANCE.getPremiumItemStarInReactions().Bool() && reactionsChat.paid_reactions_available) {
                 hasStar = true;
                 visibleReactions.add(ReactionsLayoutInBubble.VisibleReaction.asStar());
             }
@@ -1195,12 +1111,45 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
                 fillRecentReactionsList(visibleReactions);
             } else if (reactionsChat.available_reactions instanceof TLRPC.TL_chatReactionsSome) {
                 TLRPC.TL_chatReactionsSome reactionsSome = (TLRPC.TL_chatReactionsSome) reactionsChat.available_reactions;
+
+                ArrayList<String> emoticons = new ArrayList<>();
+                ArrayList<Long> documentIds = new ArrayList<>();
+
+                if (type == TYPE_DEFAULT) {
+                    for (ReactionsLayoutInBubble.VisibleReaction visibleReaction : PinnedElementsHelper.getFavoriteReactions(channelReactions)) {
+                        boolean isSupported = false;
+                        for (TLRPC.Reaction s : reactionsSome.reactions) {
+                            if (visibleReaction.emojicon != null && s instanceof TLRPC.TL_reactionEmoji && visibleReaction.emojicon.equals(((TLRPC.TL_reactionEmoji) s).emoticon)) {
+                                isSupported = true;
+                                emoticons.add(visibleReaction.emojicon);
+                                break;
+                            } else if (visibleReaction.documentId != 0 && s instanceof TLRPC.TL_reactionCustomEmoji && visibleReaction.documentId == ((TLRPC.TL_reactionCustomEmoji) s).document_id) {
+                                isSupported = true;
+                                documentIds.add(visibleReaction.documentId);
+                                break;
+                            }
+                        }
+
+                        if (isSupported) {
+                            visibleReactions.add(visibleReaction);
+                        }
+                    }
+                }
+
                 for (TLRPC.Reaction s : reactionsSome.reactions) {
                     for (TLRPC.TL_availableReaction a : MediaDataController.getInstance(currentAccount).getEnabledReactionsList()) {
                         if (s instanceof TLRPC.TL_reactionEmoji && a.reaction.equals(((TLRPC.TL_reactionEmoji) s).emoticon)) {
+                            if (emoticons.contains(a.reaction)) {
+                                break;
+                            }
+
                             visibleReactions.add(ReactionsLayoutInBubble.VisibleReaction.fromTL(s));
                             break;
-                        } else if (s instanceof TLRPC.TL_reactionCustomEmoji) {
+                        } else if (s instanceof TLRPC.TL_reactionCustomEmoji s2) {
+                            if (documentIds.contains(s2.document_id)) {
+                                break;
+                            }
+
                             visibleReactions.add(ReactionsLayoutInBubble.VisibleReaction.fromTL(s));
                             break;
                         }
@@ -1210,6 +1159,9 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
         } else {
             allReactionsAvailable = true;
             fillRecentReactionsList(visibleReactions);
+        }
+        if (!NaConfig.INSTANCE.getPremiumItemStarInReactions().Bool() && visibleReactions.isEmpty() && reactionsChat != null && reactionsChat.paid_reactions_available) {
+            visibleReactions.add(ReactionsLayoutInBubble.VisibleReaction.asStar());
         }
         filterReactions(visibleReactions);
         showExpandableReactions = !hitLimit && (!allReactionsAvailable && visibleReactions.size() > 16 || allReactionsAvailable && !UserConfig.getInstance(currentAccount).isPremium() && MessagesController.getInstance(currentAccount).premiumFeaturesBlocked());
@@ -1418,11 +1370,26 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
                 }
             } else {
                 //fill default reactions
+                if (type == TYPE_DEFAULT) {
+                    for (ReactionsLayoutInBubble.VisibleReaction visibleReaction : PinnedElementsHelper.getFavoriteReactions(channelReactions)) {
+                        if (!hashSet.contains(visibleReaction) && visibleReaction.documentId == 0) {
+                            hashSet.add(visibleReaction);
+                            visibleReactions.add(visibleReaction);
+                        }
+                    }
+                }
+
                 List<TLRPC.TL_availableReaction> enabledReactions = MediaDataController.getInstance(currentAccount).getEnabledReactionsList();
                 for (int i = 0; i < enabledReactions.size(); i++) {
                     ReactionsLayoutInBubble.VisibleReaction visibleReaction = ReactionsLayoutInBubble.VisibleReaction.fromEmojicon(enabledReactions.get(i));
+                    if (hashSet.contains(visibleReaction)) {
+                        continue;
+                    }
                     visibleReactions.add(visibleReaction);
+                    hashSet.add(visibleReaction);
                 }
+
+                hashSet.clear();
             }
             return;
         }
@@ -1470,6 +1437,16 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
                 }
             }
         } else {
+            if (type == TYPE_DEFAULT) {
+                for (ReactionsLayoutInBubble.VisibleReaction visibleReaction : PinnedElementsHelper.getFavoriteReactions(channelReactions)) {
+                    if (!hashSet.contains(visibleReaction) && (UserConfig.getInstance(currentAccount).isPremium() || visibleReaction.documentId == 0)) {
+                        hashSet.add(visibleReaction);
+                        visibleReactions.add(visibleReaction);
+                        added++;
+                    }
+                }
+            }
+
             for (int i = 0; i < topReactions.size(); i++) {
                 ReactionsLayoutInBubble.VisibleReaction visibleReaction = ReactionsLayoutInBubble.VisibleReaction.fromTL(topReactions.get(i));
                 if (!hashSet.contains(visibleReaction) && (type == TYPE_TAGS || UserConfig.getInstance(currentAccount).isPremium() || visibleReaction.documentId == 0)) {
@@ -1545,6 +1522,28 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
         animator.start();
     }
 
+    public void startCloseAnimation() {
+        setTransitionProgress(0);
+        setAlpha(1f);
+        notificationsLocker.lock();
+        ObjectAnimator animator;
+        if (allowSmoothEnterTransition()) {
+            animator = ObjectAnimator.ofFloat(this, ReactionsContainerLayout.TRANSITION_PROGRESS_VALUE, 1f, 0f).setDuration(250);
+            animator.setInterpolator(new OvershootInterpolator(0.5f));
+        } else {
+            animator = ObjectAnimator.ofFloat(this, ReactionsContainerLayout.TRANSITION_PROGRESS_VALUE, 1f, 0f).setDuration(250);
+            animator.setInterpolator(new OvershootInterpolator(0.5f));
+        }
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                super.onAnimationEnd(animation);
+                notificationsLocker.unlock();
+            }
+        });
+        animator.start();
+    }
+
     public int getTotalWidth() {
         int itemsCount = getItemsCount();
         int width;
@@ -1585,7 +1584,7 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
         }
         if (type == TYPE_MESSAGE_EFFECTS) {
             try {
-                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
+                if (!NekoConfig.disableVibration.Bool()) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
             } catch (Exception ignore) {}
         }
     }
@@ -1599,7 +1598,7 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
 
     public void setCustomEmojiReactionsBackground(boolean isNeed) {
         if (isNeed) {
-            ThemeBind.selectorBackground(customEmojiReactionsIconView, Theme.createSimpleSelectorCircleDrawable(dp(28), Color.TRANSPARENT, ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_listSelector), 40)), null, ThemeBind.alpha(Theme.key_listSelector, 40));
+            customEmojiReactionsIconView.setBackground(Theme.createSimpleSelectorCircleDrawable(dp(28), Color.TRANSPARENT, ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_listSelector), 40)));
         } else {
             customEmojiReactionsIconView.setBackground(null);
         }
@@ -1669,7 +1668,7 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
         alertDialog.show();
         TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
         if (button != null) {
-            ThemeBind.textColor(button, Theme.key_text_RedBold);
+            button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
         }
     }
 
@@ -1728,10 +1727,10 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
             hintView.setClickable(true);
             hintView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
             if (type == TYPE_STORY || type == TYPE_STORY_LIKES || type == TYPE_STICKER_SET_EMOJI) {
-                ThemeBind.textColor(hintView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
+                hintView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
                 hintView.setAlpha(0.5f);
             } else {
-                ThemeBind.textColor(hintView, Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider);
+                hintView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider));
             }
             hintView.setGravity(Gravity.CENTER_HORIZONTAL);
             addView(hintView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0, 0));
@@ -2093,8 +2092,8 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
                     pressedDrawable.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN));
                     loopDrawable.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN));
                 } else {
-                    ThemeBind.drawableColorFilter(this, pressedDrawable, Theme.key_windowBackgroundWhiteBlueIcon, resourcesProvider, PorterDuff.Mode.SRC_IN);
-                    ThemeBind.drawableColorFilter(this, loopDrawable, Theme.key_windowBackgroundWhiteBlueIcon, resourcesProvider, PorterDuff.Mode.SRC_IN);
+                    pressedDrawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteBlueIcon, resourcesProvider), PorterDuff.Mode.SRC_IN));
+                    loopDrawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteBlueIcon, resourcesProvider), PorterDuff.Mode.SRC_IN));
                 }
                 pressedBackupImageView.setAnimatedEmojiDrawable(pressedDrawable);
                 loopImageView.setAnimatedEmojiDrawable(loopDrawable);
@@ -2124,7 +2123,7 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
 
         private void updateImage(ReactionsLayoutInBubble.VisibleReaction react) {
             if (react != null && react.isStar) {
-                enterImageView.getImageReceiver().setImageBitmap(new RLottieDrawable(R.raw.star_reaction, dp(30), dp(30)));
+                enterImageView.getImageReceiver().setImageBitmap(new RLottieDrawable(R.raw.star_reaction, "star_reaction", dp(30), dp(30)));
                 loopImageView.getImageReceiver().setImageBitmap(getContext().getResources().getDrawable(R.drawable.star_reaction));
                 if (particles == null) {
                     particles = new StarsReactionsSheet.Particles(StarsReactionsSheet.Particles.TYPE_RADIAL, SharedConfig.getDevicePerformanceClass() == SharedConfig.PERFORMANCE_CLASS_HIGH ? 45 : 18);
@@ -2270,7 +2269,7 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
             @Override
             public void run() {
                 try {
-                    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                    if (!NekoConfig.disableVibration.Bool()) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                 } catch (Exception ignored) {}
                 pressedReactionPosition = visibleReactionsList.indexOf(currentReaction);
                 pressedReaction = currentReaction;
@@ -2415,10 +2414,10 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
-        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.chatInfoDidLoad);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.emojiLoaded);
+        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.chatInfoDidLoad);
         if (type == TYPE_MESSAGE_EFFECTS) {
-            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.availableEffectsUpdate);
+            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.availableEffectsUpdate);
         }
     }
 
@@ -2594,7 +2593,7 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
                     premiumLockContainer = new FrameLayout(getContext());
                     premiumLockIconView = new PremiumLockIconView(getContext(), PremiumLockIconView.TYPE_REACTIONS);
                     premiumLockIconView.setColor(ColorUtils.blendARGB(Theme.getColor(Theme.key_actionBarDefaultSubmenuItemIcon), Theme.getColor(Theme.key_dialogBackground), 0.7f));
-                    ThemeBind.colorFilter(premiumLockIconView, Theme.key_dialogBackground, PorterDuff.Mode.MULTIPLY);
+                    premiumLockIconView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_dialogBackground), PorterDuff.Mode.MULTIPLY));
                     premiumLockIconView.setScaleX(0f);
                     premiumLockIconView.setScaleY(0f);
                     premiumLockIconView.setPadding(dp(1), dp(1), dp(1), dp(1));
@@ -2614,9 +2613,9 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
                     if (type == TYPE_STORY || type == TYPE_STORY_LIKES || type == TYPE_STICKER_SET_EMOJI) {
                         customEmojiReactionsIconView.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.MULTIPLY));
                     } else {
-                        ThemeBind.colorFilter(customEmojiReactionsIconView, Theme.key_dialogBackground, PorterDuff.Mode.MULTIPLY);
+                        customEmojiReactionsIconView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_dialogBackground), PorterDuff.Mode.MULTIPLY));
                     }
-                    ThemeBind.selectorBackground(customEmojiReactionsIconView, Theme.createSimpleSelectorCircleDrawable(dp(28), Color.TRANSPARENT, ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_listSelector), 40)), null, ThemeBind.alpha(Theme.key_listSelector, 40));
+                    customEmojiReactionsIconView.setBackground(Theme.createSimpleSelectorCircleDrawable(dp(28), Color.TRANSPARENT, ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_listSelector), 40)));
                     customEmojiReactionsIconView.setPadding(dp(2), dp(2), dp(2), dp(2));
                     customEmojiReactionsIconView.setContentDescription(LocaleController.getString(R.string.AccDescrExpandPanel));
                     customReactionsContainer.addView(customEmojiReactionsIconView, LayoutHelper.createFrame(30, 30, Gravity.CENTER));

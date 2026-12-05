@@ -19,14 +19,15 @@ import org.telegram.tgnet.SerializedData;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
 
-import java.util.ArrayList;
 import java.util.Arrays;
+
+import tw.nekomimi.nekogram.NekoConfig;
 
 public class UserConfig extends BaseController {
 
     public static int selectedAccount;
-    public final static int MAX_ACCOUNT_DEFAULT_COUNT = 3;
-    public final static int MAX_ACCOUNT_COUNT = 4;
+    public final static int MAX_ACCOUNT_DEFAULT_COUNT = 100;
+    public final static int MAX_ACCOUNT_COUNT = 100;
 
     private final Object sync = new Object();
     private volatile boolean configLoaded;
@@ -60,7 +61,8 @@ public class UserConfig extends BaseController {
 
     public boolean notificationsSettingsLoaded;
     public boolean notificationsSignUpSettingsLoaded;
-    public boolean syncContacts = true;
+    // Huanghun permanently disables device contact syncing to protect local address books.
+    public boolean syncContacts = false;
     public boolean suggestContacts = true;
     public boolean showCallsTab;
     public boolean hasSecureData;
@@ -102,7 +104,39 @@ public class UserConfig extends BaseController {
     public static int getActivatedAccountsCount() {
         int count = 0;
         for (int a = 0; a < MAX_ACCOUNT_COUNT; a++) {
-            if (AccountInstance.getInstance(a).getUserConfig().isClientActivated()) {
+            if (UserConfig.getInstance(a).isClientActivated()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static SharedPreferences getAccountVisibilityPreferences() {
+        return ApplicationLoader.applicationContext.getSharedPreferences("accountvisibility", Context.MODE_PRIVATE);
+    }
+
+    public static boolean isAccountHidden(int account) {
+        return account >= 0 && account < MAX_ACCOUNT_COUNT
+                && getAccountVisibilityPreferences().getBoolean("hidden" + account, false);
+    }
+
+    public static void setAccountHidden(int account, boolean hidden) {
+        if (account < 0 || account >= MAX_ACCOUNT_COUNT) {
+            return;
+        }
+        SharedPreferences.Editor editor = getAccountVisibilityPreferences().edit();
+        if (hidden) {
+            editor.putBoolean("hidden" + account, true);
+        } else {
+            editor.remove("hidden" + account);
+        }
+        editor.apply();
+    }
+
+    public static int getHiddenActivatedAccountsCount() {
+        int count = 0;
+        for (int a = 0; a < MAX_ACCOUNT_COUNT; a++) {
+            if (UserConfig.getInstance(a).isClientActivated() && isAccountHidden(a)) {
                 count++;
             }
         }
@@ -115,7 +149,8 @@ public class UserConfig extends BaseController {
 
     public static boolean hasPremiumOnAccounts() {
         for (int a = 0; a < MAX_ACCOUNT_COUNT; a++) {
-            if (AccountInstance.getInstance(a).getUserConfig().isClientActivated() && AccountInstance.getInstance(a).getUserConfig().getUserConfig().isPremium()) {
+            UserConfig config = UserConfig.getInstance(a);
+            if (config.isClientActivated() && config.isPremium()) {
                 return true;
             }
         }
@@ -123,7 +158,7 @@ public class UserConfig extends BaseController {
     }
 
     public static int getMaxAccountCount() {
-        return hasPremiumOnAccounts() ? 5 : 3;
+        return MAX_ACCOUNT_COUNT;
     }
 
     public int getNewMessageId() {
@@ -231,8 +266,12 @@ public class UserConfig extends BaseController {
         });
     }
 
+    public static boolean isAccountIndexValid(int num) {
+        return num >= 0 && num < UserConfig.MAX_ACCOUNT_COUNT;
+    }
+
     public static boolean isValidAccount(int num) {
-         return num >= 0 && num < UserConfig.MAX_ACCOUNT_COUNT && getInstance(num).isClientActivated();
+        return isAccountIndexValid(num) && getInstance(num).isClientActivated();
     }
 
     public boolean isClientActivated() {
@@ -296,7 +335,21 @@ public class UserConfig extends BaseController {
             }
             SharedPreferences preferences = getPreferences();
             if (currentAccount == 0) {
-                selectedAccount = preferences.getInt("selectedAccount", 0);
+                boolean repairedSelectedAccount = false;
+                try {
+                    selectedAccount = preferences.getInt("selectedAccount", 0);
+                } catch (ClassCastException error) {
+                    selectedAccount = 0;
+                    repairedSelectedAccount = true;
+                    FileLog.e(error);
+                }
+                if (selectedAccount < 0 || selectedAccount >= MAX_ACCOUNT_COUNT) {
+                    selectedAccount = 0;
+                    repairedSelectedAccount = true;
+                }
+                if (repairedSelectedAccount) {
+                    preferences.edit().putInt("selectedAccount", selectedAccount).apply();
+                }
             }
             registeredForPush = preferences.getBoolean("registeredForPush", false);
             lastSendMessageId = preferences.getInt("lastSendMessageId", -210000);
@@ -312,7 +365,8 @@ public class UserConfig extends BaseController {
             botGuestRatingLoadTime = preferences.getInt("botGuestRatingLoadTime", 0);
             webappRatingLoadTime = preferences.getInt("webappRatingLoadTime", 0);
             loginTime = preferences.getInt("loginTime", currentAccount);
-            syncContacts = preferences.getBoolean("syncContacts", true);
+            // Ignore legacy values so contact syncing cannot be re-enabled from an older preference.
+            syncContacts = false;
             showCallsTab = preferences.getBoolean("showCallsTab", false);
             suggestContacts = preferences.getBoolean("suggestContacts", true);
             hasSecureData = preferences.getBoolean("hasSecureData", false);
@@ -460,6 +514,7 @@ public class UserConfig extends BaseController {
     }
 
     public void clearConfig() {
+        setAccountHidden(currentAccount, false);
         getPreferences().edit().clear().apply();
 
         sharingMyLocationUntil = 0;
@@ -484,7 +539,7 @@ public class UserConfig extends BaseController {
         webappRatingLoadTime = 0;
         draftsLoaded = false;
         contactsReimported = true;
-        syncContacts = true;
+        syncContacts = false;
         showCallsTab = false;
         suggestContacts = true;
         unreadDialogsLoaded = true;
@@ -580,19 +635,16 @@ public class UserConfig extends BaseController {
         return user.premium;
     }
 
-    public Long getEmojiStatus() {
-        return UserObject.getEmojiStatusDocumentId(currentUser);
+    public boolean isPremiumOrLocal() {
+        TLRPC.User user = currentUser;
+        if (user == null) {
+            return false;
+        }
+        return user.premium || NekoConfig.localPremium.Bool();
     }
 
-    public static ArrayList<Long> getLoggedInAccountIds() {
-        ArrayList<Long> ids = new ArrayList<>();
-        for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; account++) {
-            UserConfig config = UserConfig.getInstance(account);
-            if (config.isClientActivated()) {
-                ids.add(config.getClientUserId());
-            }
-        }
-        return ids;
+    public Long getEmojiStatus() {
+        return UserObject.getEmojiStatusDocumentId(currentUser);
     }
 
 
