@@ -59,6 +59,8 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.GroupCallActivity;
 import org.telegram.ui.LaunchActivity;
 
+import tw.nekomimi.nekogram.NekoConfig;
+
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -75,10 +77,14 @@ public class VoIPHelper {
 	private static final int VOIP_SUPPORT_ID = 4244000;
 
 	public static void startCall(TLRPC.User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLRPC.UserFull userFull, AccountInstance accountInstance, boolean confirmed) {
-startCall(user, videoCall, canVideoCall, activity, userFull, accountInstance);
+startCall(user, videoCall, canVideoCall, activity, userFull, accountInstance, confirmed, true);
 }
 
 public static void startCall(TLRPC.User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLRPC.UserFull userFull, AccountInstance accountInstance) {
+startCall(user, videoCall, canVideoCall, activity, userFull, accountInstance, false, false);
+}
+
+private static void startCall(TLRPC.User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLRPC.UserFull userFull, AccountInstance accountInstance, boolean confirmed, boolean internal) {
 		if (accountInstance == null ? MessagesController.getInstance(UserConfig.selectedAccount).isFrozen() : accountInstance.getMessagesController().isFrozen()) {
 			AccountFrozenAlert.show(accountInstance == null ? UserConfig.selectedAccount : accountInstance.getCurrentAccount());
 			return;
@@ -106,6 +112,17 @@ public static void startCall(TLRPC.User user, boolean videoCall, boolean canVide
 			}
 			return;
 		}
+
+        if (!confirmed && NekoConfig.askBeforeCall.Bool()) {
+            new AlertDialog.Builder(activity)
+                    .setTitle(LocaleController.getString(R.string.ConfirmCall))
+                    .setMessage(AndroidUtilities.replaceTags(LocaleController.formatString("CallTo", R.string.CallTo,
+                            ContactsController.formatName(user.first_name, user.last_name))))
+                    .setPositiveButton(LocaleController.getString(R.string.OK), (dialog, which) -> startCall(user, videoCall, canVideoCall, activity, userFull, accountInstance, true))
+                    .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                    .show();
+            return;
+        }
 
 		if (Build.VERSION.SDK_INT >= 23) {
 			int code;
