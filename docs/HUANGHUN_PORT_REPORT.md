@@ -98,6 +98,6 @@ git submodule update --init --recursive   # 首次需完整拉取全部子模块
 ./gradlew :TMessagesProj_App:assembleDebug
 ```
 
-要求：JDK 17+、Android SDK/NDK 27.2.12479018、x86_64 Linux（或 macOS/Windows）。
+要求：JDK 21+、Android SDK/NDK 27.2.12479018、x86_64 Linux（或 macOS/Windows）。项目依赖 `translator-1.6.1-api.jar` 含 Java 21 classfile（major version 65），JDK 17 编译器无法读取。
 
 附录：[配置项与生效文件对照表](PORT_CFG_TABLE.md)（128 项）

@@ -69,14 +69,14 @@ static const int AUDIO_DECODER_ERROR_OTHER = -2;
 /**
  * Returns the AVCodec with the specified name, or NULL if it is not available.
  */
-const AVCodec *getCodecByName(JNIEnv *env, jstring codecName);
+static const AVCodec *getCodecByName(JNIEnv *env, jstring codecName);
 
 /**
  * Allocates and opens a new AVCodecContext for the specified codec, passing the
  * provided extraData as initialization data for the decoder if it is non-NULL.
  * Returns the created context.
  */
-AVCodecContext *createContext(JNIEnv *env, const AVCodec *codec, jbyteArray extraData,
+static AVCodecContext *createContext(JNIEnv *env, const AVCodec *codec, jbyteArray extraData,
                               jboolean outputFloat, jint rawSampleRate,
                               jint rawChannelCount);
 
@@ -91,17 +91,17 @@ int decodePacket(AVCodecContext *context, AVPacket *packet,
 /**
  * Transforms ffmpeg AVERROR into a negative AUDIO_DECODER_ERROR constant value.
  */
-int transformError(int errorNumber);
+static int transformError(int errorNumber);
 
 /**
  * Outputs a log message describing the avcodec error number.
  */
-void logError(const char *functionName, int errorNumber);
+static void logError(const char *functionName, int errorNumber);
 
 /**
  * Releases the specified context.
  */
-void releaseContext(AVCodecContext *context);
+static void releaseContext(AVCodecContext *context);
 
 LIBRARY_FUNC(jstring, ffmpegGetVersion) {
   return env->NewStringUTF(LIBAVCODEC_IDENT);

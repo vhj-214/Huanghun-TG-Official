@@ -96,7 +96,8 @@ dependencies {
     implementation 'org.unifiedpush.android:connector:3.3.3'
     implementation 'org.apache.commons:commons-text:1.15.0'
     implementation 'com.jaredrummler:truetypeparser-light:1.0.0'
-    implementation 'app.nekogram.translator:translator:1.6.1'
+    // 1.6.1 requires compileSdk 37; keep the stable API 36 build on 1.6.0.
+    implementation 'app.nekogram.translator:translator:1.6.0'
 
     implementation 'com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1'
     implementation 'com.google.android.gms:play-services-mlkit-image-labeling:16.0.8'
